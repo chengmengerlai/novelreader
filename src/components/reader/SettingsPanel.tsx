@@ -1,0 +1,325 @@
+import type { CSSProperties, ReactNode } from 'react'
+import {
+  Check,
+  Minus,
+  Plus,
+  RotateCcw,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react'
+import type {
+  BookFormat,
+  FontKey,
+  PageWidth,
+  ReaderSettings,
+  ReaderThemeName,
+} from '../../types'
+import {
+  DEFAULT_SETTINGS,
+  FONT_STACKS,
+  PAGE_WIDTH_PX,
+  READER_THEME_ORDER,
+  THEMES,
+} from '../../lib/theme'
+import { clamp, cn } from '../../lib/utils'
+
+interface SettingsPanelProps {
+  open: boolean
+  format: BookFormat
+  settings: ReaderSettings
+  onClose: () => void
+  onChange: (patch: Partial<ReaderSettings>) => void
+  onReset: () => void
+}
+
+const PAGE_WIDTH_OPTIONS: { value: PageWidth; label: string; hint: string }[] = [
+  { value: 'narrow', label: '窄', hint: `${PAGE_WIDTH_PX.narrow}px` },
+  { value: 'standard', label: '适中', hint: `${PAGE_WIDTH_PX.standard}px` },
+  { value: 'wide', label: '宽', hint: `${PAGE_WIDTH_PX.wide}px` },
+]
+
+const LINE_HEIGHT_OPTIONS = [
+  { value: 1.6, label: '紧凑' },
+  { value: 1.9, label: '舒适' },
+  { value: 2.2, label: '宽松' },
+]
+
+function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+  return (
+    <section className="settings-section">
+      <div className="settings-section-head">
+        <h3>{title}</h3>
+        {hint && <span>{hint}</span>}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+function Stepper({
+  value,
+  display,
+  onDecrease,
+  onIncrease,
+  decreaseDisabled,
+  increaseDisabled,
+}: {
+  value: number
+  display: string
+  onDecrease: () => void
+  onIncrease: () => void
+  decreaseDisabled?: boolean
+  increaseDisabled?: boolean
+}) {
+  return (
+    <div className="stepper" data-value={value}>
+      <button
+        type="button"
+        onClick={onDecrease}
+        disabled={decreaseDisabled}
+        aria-label="减小"
+      >
+        <Minus size={15} strokeWidth={2} />
+      </button>
+      <span className="stepper-value">{display}</span>
+      <button type="button" onClick={onIncrease} disabled={increaseDisabled} aria-label="增大">
+        <Plus size={15} strokeWidth={2} />
+      </button>
+    </div>
+  )
+}
+
+function ThemeCard({
+  theme,
+  active,
+  onSelect,
+}: {
+  theme: ReaderThemeName
+  active: boolean
+  onSelect: () => void
+}) {
+  const palette = THEMES[theme]
+  const style = {
+    '--swatch-stage': palette.stage,
+    '--swatch-paper': palette.paper,
+    '--swatch-ink': palette.ink,
+    '--swatch-accent': palette.accent,
+  } as CSSProperties
+
+  return (
+    <button
+      type="button"
+      className={cn('theme-card', active && 'is-active')}
+      onClick={onSelect}
+      aria-pressed={active}
+      aria-label={`${palette.label}主题：${palette.hint}`}
+    >
+      <span className="theme-preview" style={style} aria-hidden="true">
+        <span className="theme-preview-page">
+          <span className="theme-preview-sun" />
+          <span className="theme-preview-line theme-preview-line-long" />
+          <span className="theme-preview-line" />
+          <span className="theme-preview-line theme-preview-line-short" />
+        </span>
+        {active && (
+          <span className="theme-preview-check">
+            <Check size={12} strokeWidth={2.6} />
+          </span>
+        )}
+      </span>
+      <span className="theme-meta">
+        <strong>{palette.label}</strong>
+        <span>{palette.hint}</span>
+      </span>
+    </button>
+  )
+}
+
+export function SettingsPanel({
+  open,
+  format,
+  settings,
+  onClose,
+  onChange,
+  onReset,
+}: SettingsPanelProps) {
+  if (!open) return null
+  const isPdf = format === 'pdf'
+
+  return (
+    <>
+      <div className="side-backdrop side-backdrop-right" onClick={onClose} aria-hidden="true" />
+      <aside className="side-panel side-panel-right settings-panel" role="dialog" aria-label="阅读设置">
+        <header className="side-panel-head">
+          <div className="side-panel-title-row">
+            <span className="settings-title-icon">
+              <SlidersHorizontal size={17} strokeWidth={1.8} />
+            </span>
+            <strong>阅读设置</strong>
+            <button type="button" className="icon-btn icon-btn-quiet" onClick={onClose} aria-label="关闭设置">
+              <X size={18} strokeWidth={1.8} />
+            </button>
+          </div>
+        </header>
+
+        <div className="side-panel-body settings-body">
+          <Section title="阅读主题" hint="背景、纸色与文字">
+            <div className="theme-grid">
+              {READER_THEME_ORDER.map((theme) => (
+                <ThemeCard
+                  key={theme}
+                  theme={theme}
+                  active={settings.theme === theme}
+                  onSelect={() => onChange({ theme })}
+                />
+              ))}
+            </div>
+          </Section>
+
+          {isPdf ? (
+            <>
+              <Section title="页面适配" hint="PDF 是固定版式">
+                <div className="segmented">
+                  <button
+                    type="button"
+                    className={cn(settings.pdfFit === 'page' && 'is-active')}
+                    onClick={() => onChange({ pdfFit: 'page' })}
+                    aria-pressed={settings.pdfFit === 'page'}
+                  >
+                    整页适应
+                  </button>
+                  <button
+                    type="button"
+                    className={cn(settings.pdfFit === 'width' && 'is-active')}
+                    onClick={() => onChange({ pdfFit: 'width' })}
+                    aria-pressed={settings.pdfFit === 'width'}
+                  >
+                    适应宽度
+                  </button>
+                </div>
+              </Section>
+
+              <Section title="页面缩放" hint="可以放大细读">
+                <div className="setting-row">
+                  <span>缩放比例</span>
+                  <Stepper
+                    value={settings.pdfZoom}
+                    display={`${Math.round(settings.pdfZoom * 100)}%`}
+                    onDecrease={() =>
+                      onChange({ pdfZoom: clamp(settings.pdfZoom - 0.1, 0.6, 2.4) })
+                    }
+                    onIncrease={() =>
+                      onChange({ pdfZoom: clamp(settings.pdfZoom + 0.1, 0.6, 2.4) })
+                    }
+                    decreaseDisabled={settings.pdfZoom <= 0.6}
+                    increaseDisabled={settings.pdfZoom >= 2.4}
+                  />
+                </div>
+                <p className="settings-note">
+                  PDF 的字号与字体由原文件决定；调整主题会同时改变页面的明暗，让夜读更舒服。
+                </p>
+              </Section>
+            </>
+          ) : (
+            <>
+              <Section title="正文字体" hint="选一个读起来舒服的">
+                <div className="font-grid">
+                  {(Object.keys(FONT_STACKS) as FontKey[]).map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={cn('font-card', settings.fontKey === key && 'is-active')}
+                      onClick={() => onChange({ fontKey: key })}
+                      aria-pressed={settings.fontKey === key}
+                    >
+                      <span style={{ fontFamily: FONT_STACKS[key].stack }}>文</span>
+                      <small>{FONT_STACKS[key].label}</small>
+                    </button>
+                  ))}
+                </div>
+              </Section>
+
+              <Section title="字号" hint="更舒服的阅读距离">
+                <div className="setting-row">
+                  <span>正文大小</span>
+                  <Stepper
+                    value={settings.fontSize}
+                    display={`${settings.fontSize} px`}
+                    onDecrease={() =>
+                      onChange({ fontSize: clamp(settings.fontSize - 1, 14, 30) })
+                    }
+                    onIncrease={() =>
+                      onChange({ fontSize: clamp(settings.fontSize + 1, 14, 30) })
+                    }
+                    decreaseDisabled={settings.fontSize <= 14}
+                    increaseDisabled={settings.fontSize >= 30}
+                  />
+                </div>
+              </Section>
+
+              <Section title="行距" hint="给文字一点呼吸">
+                <div className="segmented">
+                  {LINE_HEIGHT_OPTIONS.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      className={cn(
+                        Math.abs(settings.lineHeight - option.value) < 0.03 && 'is-active',
+                      )}
+                      onClick={() => onChange({ lineHeight: option.value })}
+                      aria-pressed={Math.abs(settings.lineHeight - option.value) < 0.03}
+                    >
+                      {option.label}
+                      <small>{option.value}</small>
+                    </button>
+                  ))}
+                </div>
+              </Section>
+
+              <Section title="页面宽度" hint="每行放多少个字">
+                <div className="segmented segmented-3">
+                  {PAGE_WIDTH_OPTIONS.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      className={cn(settings.pageWidth === option.value && 'is-active')}
+                      onClick={() => onChange({ pageWidth: option.value })}
+                      aria-pressed={settings.pageWidth === option.value}
+                    >
+                      {option.label}
+                      <small>{option.hint}</small>
+                    </button>
+                  ))}
+                </div>
+              </Section>
+            </>
+          )}
+
+          <button
+            type="button"
+            className="settings-reset"
+            onClick={onReset}
+            disabled={
+              JSON.stringify(settings) === JSON.stringify(DEFAULT_SETTINGS)
+            }
+          >
+            <RotateCcw size={15} strokeWidth={1.8} />
+            恢复默认设置
+          </button>
+
+          <section className="shortcut-card" aria-label="快捷键">
+            <h3>顺手的小快捷键</h3>
+            <div className="shortcut-grid">
+              <span><kbd>←</kbd><kbd>→</kbd></span><span>上一页 / 下一页</span>
+              <span><kbd>空格</kbd></span><span>下一页（Shift 为上一页）</span>
+              <span><kbd>B</kbd></span><span>添加或移除当前书签</span>
+              <span><kbd>T</kbd><kbd>/</kbd></span><span>目录 / 搜索</span>
+              <span><kbd>F</kbd></span><span>全屏阅读</span>
+              <span><kbd>Esc</kbd></span><span>关闭面板</span>
+            </div>
+          </section>
+        </div>
+      </aside>
+    </>
+  )
+}

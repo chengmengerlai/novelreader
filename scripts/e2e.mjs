@@ -1,0 +1,489 @@
+import { chromium } from 'playwright'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const artifacts = path.join(root, '.tools', 'screenshots')
+fs.mkdirSync(artifacts, { recursive: true })
+for (const name of fs.readdirSync(artifacts)) {
+  if (name.endsWith('.png')) fs.rmSync(path.join(artifacts, name), { force: true })
+}
+
+const baseUrl = process.env.APP_URL || 'http://127.0.0.1:5173/'
+const sampleDir = path.join(root, 'samples')
+const sampleTxt = path.join(sampleDir, '纸上的灯.txt')
+const sampleEpub = path.join(sampleDir, '纸上的灯.epub')
+const samplePdf = path.join(sampleDir, '纸上的灯.pdf')
+
+const failures = []
+const consoleErrors = []
+const consoleWarnings = []
+let shotIndex = 0
+
+function fail(message) {
+  failures.push(message)
+  console.error(`FAIL: ${message}`)
+}
+
+function check(condition, message) {
+  if (!condition) fail(message)
+  else console.log(`ok: ${message}`)
+}
+
+function attachDiagnostics(page, label) {
+  page.on('pageerror', (error) => {
+    consoleErrors.push(`[${label}] pageerror: ${error.stack || error.message}`)
+  })
+  page.on('console', (message) => {
+    if (message.type() === 'error') {
+      consoleErrors.push(`[${label}] console.error: ${message.text()}`)
+    } else if (message.type() === 'warning') {
+      consoleWarnings.push(`[${label}] console.warn: ${message.text()}`)
+    }
+  })
+}
+
+async function shot(page, name, options = {}) {
+  shotIndex += 1
+  const file = path.join(artifacts, `${String(shotIndex).padStart(2, '0')}-${name}.png`)
+  await page.screenshot({ path: file, ...options })
+  return file
+}
+
+async function waitForNoOverlay(page, format) {
+  await page.waitForSelector(`.reader-root[data-format="${format}"]`, { timeout: 15000 })
+  await page.waitForFunction(
+    () => !document.querySelector('.reader-root .reader-status-overlay'),
+    undefined,
+    { timeout: 45000 },
+  )
+}
+
+async function dockLabel(page) {
+  return (await page.locator('.dock-label').innerText()).replace(/\s+/g, ' ').trim()
+}
+
+async function closeSidePanel(page) {
+  if (await page.locator('.side-panel').count()) {
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('.side-panel', { state: 'detached', timeout: 5000 }).catch(() => {})
+  }
+}
+
+async function closeSettings(page) {
+  if (await page.locator('.settings-panel').count()) {
+    await page.locator('.settings-panel button[aria-label="关闭设置"]').click()
+    await page.waitForSelector('.settings-panel', { state: 'detached', timeout: 5000 }).catch(() => {})
+  }
+}
+
+async function backToLibrary(page) {
+  await page.getByRole('button', { name: '返回书架' }).click()
+  await page.waitForSelector('.library-page', { timeout: 10000 })
+  await page.waitForTimeout(250)
+}
+
+async function openBookByFormat(page, format) {
+  const card = page.locator('.book-card').filter({ has: page.locator(`.format-badge-${format}`) })
+  await card.first().waitFor({ state: 'visible', timeout: 15000 })
+  await card.first().locator('.book-cover-button').click()
+  await waitForNoOverlay(page, format)
+}
+
+async function main() {
+  const browser = await chromium.launch({ headless: true })
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 1000 },
+    deviceScaleFactor: 1,
+    locale: 'zh-CN',
+  })
+  const page = await context.newPage()
+  attachDiagnostics(page, 'desktop')
+
+  await page.goto(baseUrl, { waitUntil: 'networkidle' })
+  await page.evaluate(() => document.fonts.ready)
+  await page.waitForSelector('.library-page')
+  await page.waitForTimeout(400)
+  await shot(page, 'library-empty', { fullPage: true })
+
+  // Add the built-in sample, then import the EPUB and PDF sample files through the file input.
+  await page.getByRole('button', { name: '试读样书' }).first().click()
+  await page.waitForSelector('.book-card', { timeout: 30000 })
+  await page.waitForFunction(() => !document.querySelector('.import-chip'), undefined, { timeout: 30000 })
+  check((await page.locator('.book-card').count()) === 1, 'sample TXT can be added from the empty state')
+
+  await page.locator('input[type=file]').setInputFiles([sampleEpub, samplePdf])
+  await page.waitForFunction(() => document.querySelectorAll('.book-card').length === 3, undefined, {
+    timeout: 90000,
+  })
+  await page.waitForFunction(() => !document.querySelector('.import-chip'), undefined, { timeout: 30000 })
+  await page.waitForTimeout(500)
+  check((await page.locator('.format-badge-epub').count()) === 1, 'EPUB file imported')
+  check((await page.locator('.format-badge-pdf').count()) === 1, 'PDF file imported')
+  check((await page.locator('.book-cover-wrap img').count()) >= 2, 'EPUB/PDF covers were extracted')
+  await page.waitForTimeout(3400)
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await page.waitForTimeout(300)
+  await shot(page, 'library-filled')
+
+  // Library search and format filters.
+  await page.locator('.shelf-search input').fill('纸上')
+  check((await page.locator('.book-card').count()) === 3, 'library search matches imported books')
+  await page.locator('.shelf-search input').fill('没有这本书')
+  await page.waitForSelector('.empty-library-small')
+  check((await page.locator('.book-card').count()) === 0, 'library search shows an empty state')
+  await page.locator('.shelf-search button[aria-label="清空搜索"]').click()
+  await page.locator('.filter-chip', { hasText: 'PDF' }).click()
+  check((await page.locator('.book-card').count()) === 1, 'format filter narrows the shelf to PDF')
+  await page.locator('.filter-chip', { hasText: '全部' }).click()
+  check((await page.locator('.book-card').count()) === 3, 'clearing filters restores the shelf')
+
+  // ---------- TXT ----------
+  await openBookByFormat(page, 'txt')
+  await page.waitForSelector('.txt-flow p', { timeout: 15000 })
+  await page.waitForTimeout(500)
+  const txtStart = await dockLabel(page)
+  console.log('TXT dock:', txtStart)
+  check(/第 1 \/ \d+ 页/.test(txtStart), 'TXT opens on page 1 with a page count')
+  check((await page.locator('.txt-chapter-title').count()) === 5, 'TXT chapter detection finds 5 chapters')
+  await shot(page, 'reader-txt')
+
+  await page.keyboard.press('ArrowRight')
+  await page.waitForTimeout(450)
+  const txtNext = await dockLabel(page)
+  check(txtNext !== txtStart, 'ArrowRight turns a TXT page')
+  const scrollLeft = await page.locator('.txt-scroll').evaluate((element) => element.scrollLeft)
+  check(scrollLeft > 0, 'TXT columns scroll horizontally when turning pages')
+
+  await page.getByRole('button', { name: '打开目录' }).click()
+  await page.waitForSelector('.side-panel')
+  await page.waitForTimeout(340)
+  check((await page.locator('.toc-item').count()) === 5, 'TXT TOC lists all chapters')
+  await page.locator('.toc-item', { hasText: '第二章 雨夜来客' }).click()
+  await page.waitForTimeout(450)
+  const afterToc = await dockLabel(page)
+  check(afterToc !== txtNext, 'clicking a TOC entry jumps to that chapter')
+  await shot(page, 'reader-txt-toc')
+  await closeSidePanel(page)
+
+  await page.locator('.dock-position').click()
+  await page.waitForSelector('.modal-card')
+  await page.waitForTimeout(320)
+  await shot(page, 'page-picker')
+  await page.locator('#page-picker-input').fill('3')
+  await page.locator('.modal-foot .btn-primary').click()
+  await page.waitForSelector('.modal-card', { state: 'detached' })
+  await page.waitForTimeout(400)
+  const afterPicker = await dockLabel(page)
+  check(/第 3 \/ \d+ 页/.test(afterPicker), 'page picker jumps to page 3')
+
+  // Bookmark the current page, then verify the bookmark list.
+  await page.locator('.reader-tool[aria-label*="添加书签"]').click()
+  await page.waitForTimeout(350)
+  check((await page.locator('.reader-tool[aria-label*="移除当前页书签"]').count()) === 1, 'bookmark button toggles on')
+  await page.getByRole('button', { name: '打开目录' }).click()
+  await page.getByRole('tab', { name: /^书签/ }).click()
+  await page.waitForSelector('.bookmark-row')
+  await page.waitForTimeout(300)
+  check((await page.locator('.bookmark-row').count()) === 1, 'bookmark appears in the bookmark tab')
+  await shot(page, 'reader-bookmarks')
+  await closeSidePanel(page)
+
+  // Search TXT.
+  await page.getByRole('button', { name: '搜索书中内容' }).click()
+  await page.waitForSelector('.search-field input')
+  await page.waitForTimeout(300)
+  await page.locator('.search-field input').fill('旧书')
+  await page.waitForSelector('.search-hit', { timeout: 8000 })
+  const txtHits = await page.locator('.search-hit').count()
+  check(txtHits > 0, 'TXT search returns results')
+  await shot(page, 'reader-search')
+  await page.locator('.search-hit').first().click()
+  await page.waitForTimeout(450)
+  await closeSidePanel(page)
+
+  // Settings: switch to night mode, then back.
+  await page.getByRole('button', { name: '阅读设置' }).click()
+  await page.waitForSelector('.settings-panel')
+  await page.waitForTimeout(340)
+  await shot(page, 'reader-settings')
+  await page.getByRole('button', { name: /^夜读主题/ }).click()
+  await page.waitForTimeout(350)
+  check((await page.locator('.reader-root').getAttribute('data-theme')) === 'night', 'night theme applies')
+  await closeSettings(page)
+  await page.waitForTimeout(350)
+  await shot(page, 'reader-txt-night')
+  await page.getByRole('button', { name: '阅读设置' }).click()
+  await page.waitForSelector('.settings-panel')
+  await page.getByRole('button', { name: /^米黄主题/ }).click()
+  await closeSettings(page)
+
+  await backToLibrary(page)
+  await page.waitForSelector('.book-card')
+
+  // ---------- EPUB ----------
+  await openBookByFormat(page, 'epub')
+  await page.waitForSelector('.epub-surface iframe', { timeout: 20000 })
+  await page.waitForTimeout(600)
+  const epubStart = await dockLabel(page)
+  console.log('EPUB dock:', epubStart)
+  const epubIframe = page.frameLocator('.epub-surface iframe').first()
+  check((await epubIframe.locator('body').count()) === 1, 'EPUB renders inside an iframe')
+  await shot(page, 'reader-epub')
+
+  await page.getByRole('button', { name: '打开目录' }).click()
+  await page.waitForSelector('.side-panel')
+  await page.waitForTimeout(340)
+  check((await page.locator('.toc-item').count()) === 5, 'EPUB TOC lists all chapters')
+  await shot(page, 'reader-epub-toc')
+  await page.locator('.toc-item', { hasText: '序章' }).click()
+  await page.waitForTimeout(800)
+  const epubChapter = page.frameLocator('.epub-surface iframe').first()
+  const chapterTitle = await epubChapter.locator('h1').first().innerText().catch(() => '')
+  check(chapterTitle.includes('序章') || chapterTitle.includes('灯亮之前'), 'EPUB TOC jump renders the chosen chapter')
+  await closeSidePanel(page)
+
+  // EPUB page turning, including after location generation.
+  await page
+    .waitForFunction(
+      () => /\/\s*\d+\s*页/.test(document.querySelector('.dock-label')?.textContent || ''),
+      undefined,
+      { timeout: 15000 },
+    )
+    .catch(() => {})
+  await page.waitForTimeout(350)
+  const epubBeforeTurn = await dockLabel(page)
+  await page.keyboard.press('ArrowRight')
+  await page.waitForTimeout(800)
+  const epubAfterTurn = await dockLabel(page)
+  check(epubAfterTurn !== epubBeforeTurn, 'EPUB ArrowRight turns a page')
+
+  // Focus inside the EPUB iframe should still support keyboard page turns.
+  await page.frameLocator('.epub-surface iframe').first().locator('body').click({
+    position: { x: 300, y: 360 },
+  })
+  await page.waitForTimeout(300)
+  const epubBeforeIframeTurn = await dockLabel(page)
+  await page.keyboard.press('ArrowRight')
+  await page.waitForTimeout(800)
+  const epubAfterIframeTurn = await dockLabel(page)
+  check(
+    epubAfterIframeTurn !== epubBeforeIframeTurn,
+    'EPUB keyboard page turn works while the iframe has focus',
+  )
+
+  // EPUB font-size reflow.
+  await page.getByRole('button', { name: '阅读设置' }).click()
+  await page.waitForSelector('.settings-panel')
+  await page.waitForTimeout(320)
+  const increase = page.locator('.settings-panel button[aria-label="增大"]')
+  await increase.click()
+  await increase.click()
+  await page.waitForTimeout(900)
+  const epubAfterFont = await dockLabel(page)
+  console.log('EPUB dock after font change:', epubAfterFont)
+  check(/\/\s*\d+\s*页/.test(epubAfterFont), 'EPUB still has a valid page count after reflow')
+  await closeSettings(page)
+  await page.waitForTimeout(500)
+  const epubBeforeReflowTurn = await dockLabel(page)
+  await page.keyboard.press('ArrowRight')
+  await page.waitForTimeout(800)
+  const epubAfterReflowTurn = await dockLabel(page)
+  const epubStillRendered = (await page.locator('.epub-surface iframe').count()) > 0
+  check(
+    epubAfterReflowTurn !== epubBeforeReflowTurn && epubStillRendered,
+    'EPUB page turning still works after font-size reflow',
+  )
+  await page.getByRole('button', { name: '阅读设置' }).click()
+  await page.waitForSelector('.settings-panel')
+  await page.getByRole('button', { name: '恢复默认设置' }).click()
+  await closeSettings(page)
+
+  // EPUB search.
+  await page.getByRole('button', { name: '搜索书中内容' }).click()
+  await page.waitForSelector('.search-field input')
+  await page.waitForTimeout(300)
+  await page.locator('.search-field input').fill('旧书')
+  await page.waitForSelector('.search-hit', { timeout: 20000 })
+  const epubHits = await page.locator('.search-hit').count()
+  check(epubHits > 0, 'EPUB full-text search returns results')
+  await shot(page, 'reader-epub-search')
+  await page.locator('.search-hit').first().click()
+  await page.waitForTimeout(700)
+  await closeSidePanel(page)
+
+  await backToLibrary(page)
+  await page.waitForSelector('.book-card')
+
+  // ---------- PDF ----------
+  await openBookByFormat(page, 'pdf')
+  await page.waitForSelector('.pdf-canvas.is-ready', { timeout: 30000 })
+  await page.waitForTimeout(500)
+  const pdfStart = await dockLabel(page)
+  console.log('PDF dock:', pdfStart)
+  check(/第 1 \/ 9 页/.test(pdfStart), 'PDF opens on page 1 of 9')
+  await shot(page, 'reader-pdf')
+
+  await page.getByRole('button', { name: '打开目录' }).click()
+  await page.waitForSelector('.side-panel')
+  await page.waitForTimeout(340)
+  const pdfToc = await page.locator('.toc-item').count()
+  check(pdfToc >= 5, 'PDF outline is exposed as the TOC')
+  await shot(page, 'reader-pdf-toc')
+  await page.locator('.toc-item', { hasText: '第二章' }).click()
+  await page.waitForTimeout(900)
+  const pdfAfterToc = await dockLabel(page)
+  check(pdfAfterToc !== pdfStart, 'PDF TOC entry jumps to a different page')
+  await closeSidePanel(page)
+
+  await page.locator('.dock-position').click()
+  await page.waitForSelector('.modal-card')
+  await page.locator('#page-picker-input').fill('5')
+  await page.locator('.modal-foot .btn-primary').click()
+  await page.waitForSelector('.modal-card', { state: 'detached' })
+  await page.waitForTimeout(900)
+  const pdfPageFive = await dockLabel(page)
+  check(/第 5 \/ 9 页/.test(pdfPageFive), 'PDF page picker jumps to page 5')
+
+  // PDF reading settings: fit mode and zoom.
+  await page.getByRole('button', { name: '阅读设置' }).click()
+  await page.waitForSelector('.settings-panel')
+  await page.waitForTimeout(320)
+  await page.getByRole('button', { name: '适应宽度' }).click()
+  await page.locator('.settings-panel button[aria-label="增大"]').click()
+  await page.waitForTimeout(900)
+  await shot(page, 'reader-pdf-settings')
+  check((await page.locator('.pdf-canvas.is-ready').count()) === 1, 'PDF fit width and zoom keep the page rendered')
+  await closeSettings(page)
+  await page.getByRole('button', { name: '阅读设置' }).click()
+  await page.waitForSelector('.settings-panel')
+  await page.getByRole('button', { name: '恢复默认设置' }).click()
+  await closeSettings(page)
+
+  await page.getByRole('button', { name: '搜索书中内容' }).click()
+  await page.waitForSelector('.search-field input')
+  await page.waitForTimeout(300)
+  await page.locator('.search-field input').fill('旧书')
+  await page.waitForSelector('.search-hit', { timeout: 20000 })
+  const pdfHits = await page.locator('.search-hit').count()
+  check(pdfHits > 0, 'PDF text search returns results')
+  await shot(page, 'reader-pdf-search')
+  await closeSidePanel(page)
+
+  // Jump back to page 5 and reload to test restoration.
+  await page.locator('.dock-position').click()
+  await page.locator('#page-picker-input').fill('5')
+  await page.locator('.modal-foot .btn-primary').click()
+  await page.waitForSelector('.modal-card', { state: 'detached' })
+  await page.waitForTimeout(900)
+  const readerUrl = page.url()
+  await page.reload({ waitUntil: 'networkidle' })
+  await waitForNoOverlay(page, 'pdf')
+  await page.waitForSelector('.pdf-canvas.is-ready', { timeout: 30000 })
+  await page.waitForTimeout(500)
+  const restored = await dockLabel(page)
+  check(/第 5 \/ 9 页/.test(restored), 'PDF page is restored after a reload')
+  check(page.url() === readerUrl, 'reader route survives a reload')
+
+  await backToLibrary(page)
+  await page.waitForSelector('.book-card')
+  await page.waitForTimeout(300)
+  await shot(page, 'library-after-reading')
+
+  // Delete flow.
+  const txtCard = page.locator('.book-card').filter({ has: page.locator('.format-badge-txt') })
+  await txtCard.locator('.book-menu-button').click()
+  await page.waitForSelector('.book-menu-pop')
+  await page.getByRole('menuitem', { name: '从书架移除' }).click()
+  await page.waitForSelector('.modal-card')
+  await page.waitForTimeout(320)
+  await shot(page, 'delete-confirm')
+  await page.locator('.modal-foot .btn-danger').click()
+  await page.waitForSelector('.modal-card', { state: 'detached', timeout: 10000 })
+  await page.waitForFunction(() => document.querySelectorAll('.book-card').length === 2, undefined, {
+    timeout: 10000,
+  })
+  check((await page.locator('.book-card').count()) === 2, 'removing a book deletes it from the shelf')
+
+  // ---------- Mobile ----------
+  const mobileContext = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+    locale: 'zh-CN',
+  })
+  const mobile = await mobileContext.newPage()
+  attachDiagnostics(mobile, 'mobile')
+  await mobile.goto(baseUrl, { waitUntil: 'networkidle' })
+  await mobile.evaluate(() => document.fonts.ready)
+  await mobile.waitForSelector('.library-page')
+  await mobile.waitForTimeout(400)
+  const overflow = await mobile.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  )
+  check(overflow <= 1, 'mobile library has no horizontal overflow')
+  await shot(mobile, 'library-mobile', { fullPage: true })
+
+  await mobile.getByRole('button', { name: '试读样书' }).first().click()
+  await mobile.waitForSelector('.book-card', { timeout: 30000 })
+  await mobile.waitForFunction(() => !document.querySelector('.import-chip'), undefined, { timeout: 30000 })
+  await mobile.waitForTimeout(3400)
+  await shot(mobile, 'library-mobile-filled', { fullPage: true })
+  await mobile.locator('.book-card .book-cover-button').first().click()
+  await waitForNoOverlay(mobile, 'txt')
+  await mobile.waitForSelector('.txt-flow p')
+  await mobile.waitForTimeout(500)
+  await shot(mobile, 'reader-mobile-txt')
+  const mobileStart = await dockLabel(mobile)
+  await mobile.locator('.dock-arrow[aria-label="下一页"]').click()
+  await mobile.waitForTimeout(450)
+  const mobileNext = await dockLabel(mobile)
+  check(mobileNext !== mobileStart, 'mobile next-page button works')
+  await mobile.getByRole('button', { name: '打开目录' }).click()
+  await mobile.waitForSelector('.side-panel')
+  await mobile.waitForTimeout(380)
+  await shot(mobile, 'reader-mobile-toc')
+  await mobile.getByRole('tab', { name: /^搜索/ }).click()
+  await mobile.waitForSelector('.search-field input')
+  await mobile.waitForTimeout(300)
+  await mobile.locator('.search-field input').fill('灯')
+  await mobile.waitForSelector('.search-hit', { timeout: 8000 })
+  check((await mobile.locator('.search-hit').count()) > 0, 'mobile search works in the side panel')
+  await shot(mobile, 'reader-mobile-search')
+  await mobile.getByRole('button', { name: '关闭侧栏' }).click()
+  await mobile.locator('.dock-position').click()
+  await mobile.waitForSelector('.modal-card')
+  await mobile.waitForTimeout(320)
+  await shot(mobile, 'reader-mobile-page-picker')
+
+  await browser.close()
+}
+
+main()
+  .then(() => {
+    if (consoleWarnings.length) {
+      console.log('\nConsole warnings:')
+      for (const warning of consoleWarnings.slice(0, 20)) console.log(warning)
+    }
+    if (consoleErrors.length) {
+      console.error('\nConsole/page errors:')
+      for (const error of consoleErrors) console.error(error)
+    }
+    if (failures.length || consoleErrors.length) {
+      console.error(`\n${failures.length} check(s) failed, ${consoleErrors.length} browser error(s).`)
+      process.exitCode = 1
+    } else {
+      console.log('\nAll E2E checks passed.')
+      console.log(`Screenshots saved in ${artifacts}`)
+    }
+  })
+  .catch((error) => {
+    console.error('E2E run crashed:', error)
+    if (consoleErrors.length) {
+      console.error('Browser errors:')
+      for (const item of consoleErrors) console.error(item)
+    }
+    process.exitCode = 1
+  })
