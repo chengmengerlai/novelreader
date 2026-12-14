@@ -62,6 +62,47 @@ pnpm preview    # http://127.0.0.1:4173
 
 > pnpm 11 的构建脚本审批写在 `pnpm-workspace.yaml` 的 `allowBuilds` 中，已包含 esbuild、core-js 等本项目需要的依赖。
 
+## 部署
+
+仓库带有两套部署工作流，推送到 `main` 后会同时发布到 GitHub Pages 和 Cloudflare Workers：
+
+- [.github/workflows/deploy-pages.yml](.github/workflows/deploy-pages.yml)
+- [.github/workflows/deploy-cloudflare.yml](.github/workflows/deploy-cloudflare.yml)
+- Cloudflare 配置：[wrangler.json](wrangler.json)
+
+### 首次设置
+
+**GitHub Pages**
+
+1. 在仓库的 **Settings → Pages → Build and deployment** 中，将 **Source** 设为 **GitHub Actions**。
+2. 推送 `main`，或在 **Actions** 中手动运行 `Deploy to GitHub Pages`。
+3. 站点地址为 `https://<用户名>.github.io/<仓库名>/`；本仓库为 `https://chengmengerlai.github.io/novelreader/`。
+
+**Cloudflare Workers**
+
+1. 在 Cloudflare 控制台确认账号已开通 `workers.dev` 子域；如果是第一次使用 Workers，控制台会在首次部署时提示创建。
+2. 在 [Cloudflare API Tokens](https://dash.cloudflare.com/profile/api-tokens) 创建 Token，至少需要：
+   - **Account → Workers Scripts → Edit**
+   - **Account → Account Settings → Read**
+3. 记下 Cloudflare 的 **Account ID**。
+4. 在 GitHub 仓库的 **Settings → Secrets and variables → Actions** 添加两个 Repository secret：
+   - `CLOUDFLARE_API_TOKEN`
+   - `CLOUDFLARE_ACCOUNT_ID`
+5. 推送 `main`，或在 **Actions** 中手动运行 `Deploy to Cloudflare Workers`。
+6. 工作流使用 [wrangler-action](https://github.com/cloudflare/wrangler-action) 执行 `wrangler deploy`，静态文件来自 [wrangler.json](wrangler.json) 里的 `assets.directory`（`dist`）。首次部署后 Worker 名为 `shiye-reader`，地址形如 `https://shiye-reader.<你的子域>.workers.dev`。
+
+> Cloudflare 由上面的 GitHub Actions 直接部署，不需要再为同一仓库启用 Workers Builds；同时启用会让每次推送部署两次。
+
+本地也可以手动部署 Worker：
+
+```bash
+pnpm build
+pnpm dlx wrangler login
+pnpm dlx wrangler deploy
+```
+
+> 书库保存在 IndexedDB，按域名隔离。`127.0.0.1:4173`、GitHub Pages 和 Workers 三个地址各自拥有独立书库，打开新地址时需重新导入书籍。
+
 ## 浏览器测试
 
 项目带有一套真实浏览器 E2E 检查，覆盖导入、书架搜索、三种格式阅读、目录、翻页、选页、书签、搜索、设置、移动端与删除流程。
