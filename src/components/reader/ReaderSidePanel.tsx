@@ -3,13 +3,13 @@ import {
   BookMarked,
   Bookmark,
   ListTree,
-  Loader2,
   Search,
   Trash2,
   X,
 } from 'lucide-react'
 import type { Bookmark as BookmarkType, SearchHit, TocItem } from '../../types'
 import { cn, formatBookmarkDate } from '../../lib/utils'
+import { LoadingSpinner } from '../ui/LoadingSpinner'
 
 export type SidePanelTab = 'toc' | 'bookmarks' | 'search'
 
@@ -114,7 +114,7 @@ function SearchPane({
       <div className="search-summary" aria-live="polite">
         {searching ? (
           <>
-            <Loader2 size={13} className="animate-spin" />
+            <LoadingSpinner size={13} />
             正在翻找书页…
           </>
         ) : results ? (
@@ -134,7 +134,7 @@ function SearchPane({
         </div>
       ) : searching ? (
         <div className="panel-empty panel-empty-soft">
-          <Loader2 size={24} className="animate-spin" />
+          <LoadingSpinner size={24} />
           <p>正在一页一页地找…</p>
         </div>
       ) : results && results.length === 0 ? (

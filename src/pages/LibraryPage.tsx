@@ -10,7 +10,6 @@ import {
   ChevronDown,
   Clock3,
   LibraryBig,
-  Loader2,
   Search,
   SearchX,
   ShieldCheck,
@@ -33,6 +32,7 @@ import {
 import { Brand } from '../components/Brand'
 import { BookCover } from '../components/BookCover'
 import { BookCard } from '../components/library/BookCard'
+import { LoadingSpinner } from '../components/ui/LoadingSpinner'
 import { Modal } from '../components/ui/Modal'
 import { useToast } from '../components/ui/Toast'
 
@@ -288,7 +288,7 @@ export function LibraryPage() {
               disabled={isImporting}
             >
               {isImporting ? (
-                <Loader2 size={16} className="animate-spin" />
+                <LoadingSpinner size={16} />
               ) : (
                 <Upload size={16} />
               )}
@@ -609,7 +609,7 @@ export function LibraryPage() {
 
       {isImporting && (
         <div className="import-chip" role="status">
-          <Loader2 size={17} className="animate-spin" />
+          <LoadingSpinner size={17} />
           <span>
             正在导入 <strong>{importingName}</strong>
           </span>
@@ -641,7 +641,7 @@ export function LibraryPage() {
               onClick={() => void confirmDelete()}
               disabled={isDeleting}
             >
-              {isDeleting && <Loader2 size={16} className="animate-spin" />}
+              {isDeleting && <LoadingSpinner size={16} />}
               移除
             </button>
           </>

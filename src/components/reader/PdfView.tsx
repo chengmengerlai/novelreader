@@ -6,7 +6,6 @@ import {
   useRef,
   useState,
 } from 'react'
-import { Loader2 } from 'lucide-react'
 import type { Bookmark, SearchHit, TocItem } from '../../types'
 import {
   buildPdfFallbackToc,
@@ -17,6 +16,7 @@ import {
 } from '../../lib/pdf'
 import { clamp } from '../../lib/utils'
 import type { ReaderViewProps } from './viewTypes'
+import { LoadingSpinner } from '../ui/LoadingSpinner'
 
 const PAGE_PADDING = 22
 
@@ -351,7 +351,7 @@ export function PdfView({
             />
             {!hasRenderedPage && !pageError && (
               <div className="pdf-page-loader" role="status">
-                <Loader2 size={22} className="animate-spin" />
+                <LoadingSpinner size={22} />
                 <span>正在排版页面…</span>
               </div>
             )}

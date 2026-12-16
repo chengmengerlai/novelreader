@@ -198,6 +198,28 @@
     background: var(--reader-accent-soft, rgba(181, 87, 56, 0.12));
   }
 
+  .loading-spinner {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    line-height: 0;
+  }
+
+  .loading-spinner > canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .loading-spinner[data-offscreen="true"] > .loading-spinner-fallback {
+    display: none;
+  }
+
+  .loading-spinner-fallback {
+    will-change: transform;
+  }
+
   /* ---------- Brand ---------- */
   .brand {
     display: inline-flex;

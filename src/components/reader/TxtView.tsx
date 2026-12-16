@@ -12,6 +12,7 @@ import type { ParsedTxtBook } from '../../lib/txt'
 import { readTxtFile, searchTxtChapters } from '../../lib/txt'
 import { FONT_STACKS, PAGE_WIDTH_PX } from '../../lib/theme'
 import { clamp } from '../../lib/utils'
+import { waitForLoadingSpinnerPaint } from '../ui/LoadingSpinner'
 import type { ReaderViewProps } from './viewTypes'
 
 function activeChapterFromPages(chapterPages: number[], currentPage: number) {
@@ -144,7 +145,8 @@ export function TxtView({ book, blob, settings, onStateChange, handleRef }: Read
     })
 
     readTxtFile(blob, book.fileName)
-      .then((result) => {
+      .then(async (result) => {
+        await waitForLoadingSpinnerPaint()
         if (!cancelled) setParsed(result)
       })
       .catch(() => {

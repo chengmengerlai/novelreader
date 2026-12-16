@@ -12,7 +12,6 @@ import {
   ChevronLeft,
   ChevronRight,
   FileWarning,
-  Loader2,
   RotateCw,
 } from 'lucide-react'
 import type {
@@ -50,6 +49,7 @@ import { PagePickerModal } from '../components/reader/PagePickerModal'
 import { TxtView } from '../components/reader/TxtView'
 import { EpubView } from '../components/reader/EpubView'
 import { PdfView } from '../components/reader/PdfView'
+import { LoadingSpinner } from '../components/ui/LoadingSpinner'
 import { useToast } from '../components/ui/Toast'
 
 type LoadState =
@@ -486,7 +486,7 @@ function ReaderScreen({ bookId }: { bookId: string }) {
       <div className="reader-root reader-empty-root" data-theme={settings.theme} style={rootStyle}>
         <div className="reader-empty-card">
           <span className="reader-status-icon">
-            <Loader2 size={26} className="animate-spin" />
+            <LoadingSpinner size={26} />
           </span>
           <h1>正在从书架上取书</h1>
           <p>书页、书签和上次读到的位置马上就好。</p>
@@ -626,7 +626,7 @@ function ReaderScreen({ bookId }: { bookId: string }) {
           <div className="reader-status-overlay" role="status">
             <div className="reader-status-card">
               <span className="reader-status-icon">
-                <Loader2 size={25} className="animate-spin" />
+                <LoadingSpinner size={25} />
               </span>
               <strong>正在展开书页…</strong>
               <span>
