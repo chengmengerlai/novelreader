@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type TouchEvent as ReactTouchEvent,
 } from 'react'
 import { Minus, Plus } from 'lucide-react'
 import type { Bookmark, SearchHit, TocItem } from '../../types'
@@ -26,6 +27,16 @@ import type { ReaderViewProps } from './viewTypes'
 import { LoadingSpinner } from '../ui/LoadingSpinner'
 
 const PAGE_PADDING = 22
+const PDF_SWIPE_DISTANCE = 55
+const PDF_WHEEL_LOCK_MS = 450
+
+interface PdfTouchStart {
+  x: number
+  y: number
+  time: number
+  atTop: boolean
+  atBottom: boolean
+}
 
 function activeTocForPage(toc: TocItem[], page: number) {
   let active: TocItem | undefined
@@ -62,6 +73,8 @@ export function PdfView({
   const searchTokenRef = useRef(0)
   const lastZoomRef = useRef(settings.pdfZoom)
   const zoomAnchorRef = useRef<{ x: number; y: number; page: number } | null>(null)
+  const wheelLockRef = useRef(0)
+  const touchStartRef = useRef<PdfTouchStart | null>(null)
   const onStateChangeRef = useRef(onStateChange)
   onStateChangeRef.current = onStateChange
 
@@ -221,6 +234,50 @@ export function PdfView({
     viewportRef.current?.scrollTo({ top: 0, left: 0 })
     zoomAnchorRef.current = null
   }, [currentPage])
+
+  // PDFs turn one page at a time with a vertical wheel gesture. Unlike text
+  // books, a PDF can be zoomed into a taller-than-screen page: keep normal
+  // scrolling until the wheel reaches the top or bottom edge, then turn.
+  useEffect(() => {
+    const viewport = viewportRef.current
+    if (!viewport) return
+    const onWheel = (event: WheelEvent) => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey) return
+      const unit =
+        event.deltaMode === WheelEvent.DOM_DELTA_LINE
+          ? 16
+          : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+            ? viewport.clientHeight
+            : 1
+      const deltaY = event.deltaY * unit
+      const deltaX = event.deltaX * unit
+      if (Math.abs(deltaY) < 8) return
+      if (Math.abs(deltaX) > Math.abs(deltaY) * 0.8) return
+
+      const now = performance.now()
+      if (now - wheelLockRef.current < PDF_WHEEL_LOCK_MS) {
+        // Consume the rest of the same wheel/trackpad gesture. Otherwise its
+        // momentum would immediately scroll or turn the page that just appeared.
+        event.preventDefault()
+        return
+      }
+
+      const direction = deltaY > 0 ? 1 : -1
+      const canScrollY = viewport.scrollHeight - viewport.clientHeight > 2
+      const atTop = viewport.scrollTop <= 2
+      const atBottom =
+        viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 2
+      if (canScrollY && ((direction > 0 && !atBottom) || (direction < 0 && !atTop))) {
+        return
+      }
+
+      wheelLockRef.current = now
+      event.preventDefault()
+      goToPage(currentPageRef.current + direction)
+    }
+    viewport.addEventListener('wheel', onWheel, { passive: false })
+    return () => viewport.removeEventListener('wheel', onWheel)
+  }, [goToPage])
 
   // Render the current page to an offscreen canvas, then swap it in. That keeps
   // the previous page visible while zooming or flipping, avoiding white flashes.
@@ -456,6 +513,46 @@ export function PdfView({
   const zoomStep = (direction: -1 | 1) =>
     changeZoom(settings.pdfZoom + direction * PDF_ZOOM_STEP)
 
+  // A vertical swipe turns the PDF page. When a zoomed page is scrollable in
+  // that direction, let native scrolling move through the page instead; a
+  // gesture that begins at the corresponding scroll edge turns the page.
+  const handleTouchStart = (event: ReactTouchEvent<HTMLDivElement>) => {
+    if (event.touches.length !== 1) {
+      touchStartRef.current = null
+      return
+    }
+    const viewport = event.currentTarget
+    const touch = event.touches[0]
+    touchStartRef.current = {
+      x: touch.clientX,
+      y: touch.clientY,
+      time: performance.now(),
+      atTop: viewport.scrollTop <= 2,
+      atBottom:
+        viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 2,
+    }
+  }
+
+  const handleTouchEnd = (event: ReactTouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current
+    touchStartRef.current = null
+    if (!start || window.getSelection()?.toString().trim()) return
+    const touch = event.changedTouches[0]
+    if (!touch) return
+    const deltaX = touch.clientX - start.x
+    const deltaY = touch.clientY - start.y
+    if (
+      performance.now() - start.time > 750 ||
+      Math.abs(deltaY) < PDF_SWIPE_DISTANCE ||
+      Math.abs(deltaY) <= Math.abs(deltaX) * 1.45
+    ) {
+      return
+    }
+    const direction = deltaY < 0 ? 1 : -1
+    if (direction > 0 ? !start.atBottom : !start.atTop) return
+    goToPage(currentPageRef.current + direction)
+  }
+
   return (
     <div className="reader-paper pdf-paper">
       <div className="pdf-zoom-bar" role="group" aria-label="PDF 按比例缩放">
@@ -490,7 +587,16 @@ export function PdfView({
           <Plus size={15} strokeWidth={2} />
         </button>
       </div>
-      <div ref={viewportRef} className="pdf-viewport" aria-label={`《${book.title}》PDF 页面`}>
+      <div
+        ref={viewportRef}
+        className="pdf-viewport"
+        aria-label={`《${book.title}》PDF 页面`}
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={() => {
+          touchStartRef.current = null
+        }}
+      >
         <div className="pdf-page-frame">
           <div className="pdf-canvas-shell">
             <canvas

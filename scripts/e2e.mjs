@@ -64,6 +64,38 @@ async function dockLabel(page) {
   return (await page.locator('.dock-label').innerText()).replace(/\s+/g, ' ').trim()
 }
 
+async function waitForDockPage(page, expected) {
+  await page.waitForFunction(
+    (number) => {
+      const label = document.querySelector('.dock-label')?.textContent || ''
+      const match = label.match(/第\s*(\d+)\s*\//)
+      return Boolean(match && Number(match[1]) === number)
+    },
+    expected,
+    { timeout: 10000 },
+  )
+}
+
+async function swipeTouch(page, cdp, startX, startY, endX, endY) {
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x: startX, y: startY }],
+  })
+  for (let step = 1; step <= 8; step += 1) {
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [
+        {
+          x: startX + ((endX - startX) * step) / 8,
+          y: startY + ((endY - startY) * step) / 8,
+        },
+      ],
+    })
+    await page.waitForTimeout(16)
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+}
+
 async function txtColumnsAligned(page) {
   return page.evaluate(() => {
     const scroll = document.querySelector('.txt-scroll')
@@ -166,6 +198,9 @@ async function main() {
   console.log('TXT dock:', txtStart)
   check(/第 1 \/ \d+ 页/.test(txtStart), 'TXT opens on page 1 with a page count')
   check((await page.locator('.txt-chapter-title').count()) === 5, 'TXT chapter detection finds 5 chapters')
+  await page.keyboard.press('ArrowDown')
+  await page.waitForTimeout(300)
+  check((await dockLabel(page)) === txtStart, 'ArrowDown does not turn TXT pages')
   await shot(page, 'reader-txt')
 
   await page.keyboard.press('ArrowRight')
@@ -493,6 +528,37 @@ async function main() {
     'PDF zoom percentage restores the page to 100%',
   )
 
+  // PDF-only vertical paging: mouse wheel and the up/down keys. The lock
+  // consumes one wheel gesture so trackpad momentum cannot skip pages.
+  const pdfWheelBox = await page.locator('.pdf-viewport').boundingBox()
+  await page.mouse.move(
+    pdfWheelBox.x + pdfWheelBox.width / 2,
+    pdfWheelBox.y + pdfWheelBox.height / 2,
+  )
+  await page.mouse.wheel(0, 240)
+  await page.waitForTimeout(25)
+  for (let index = 0; index < 3; index += 1) {
+    await page.mouse.wheel(0, 120)
+    await page.waitForTimeout(40)
+  }
+  await waitForDockPage(page, 6)
+  check(/第 6 \/ 9 页/.test(await dockLabel(page)), 'PDF vertical wheel turns one page forward')
+  await page.waitForTimeout(520)
+  await page.mouse.wheel(0, -240)
+  await waitForDockPage(page, 5)
+  check(/第 5 \/ 9 页/.test(await dockLabel(page)), 'PDF vertical wheel turns one page back')
+  await page.waitForTimeout(520)
+  await page.keyboard.press('ArrowDown')
+  await waitForDockPage(page, 6)
+  await page.waitForTimeout(400)
+  await page.keyboard.press('ArrowUp')
+  await waitForDockPage(page, 5)
+  check(
+    /第 5 \/ 9 页/.test(await dockLabel(page)),
+    'ArrowUp and ArrowDown turn PDF pages vertically',
+  )
+  await page.waitForTimeout(400)
+
   await page.getByRole('button', { name: '搜索书中内容' }).click()
   await page.waitForSelector('.search-field input')
   await page.waitForTimeout(300)
@@ -548,6 +614,7 @@ async function main() {
     permissions: ['clipboard-read', 'clipboard-write'],
   })
   const mobile = await mobileContext.newPage()
+  const mobileCdp = await mobileContext.newCDPSession(mobile)
   attachDiagnostics(mobile, 'mobile')
   await mobile.goto(baseUrl, { waitUntil: 'networkidle' })
   await mobile.evaluate(() => document.fonts.ready)
@@ -705,6 +772,18 @@ async function main() {
   )
   await mobile.evaluate(() => window.getSelection()?.removeAllRanges())
 
+  const phoneViewportBox = await mobile.locator('.pdf-viewport').boundingBox()
+  const phoneCenterX = phoneViewportBox.x + phoneViewportBox.width / 2
+  const phoneCenterY = phoneViewportBox.y + phoneViewportBox.height / 2
+  await swipeTouch(mobile, mobileCdp, phoneCenterX, phoneCenterY + 100, phoneCenterX, phoneCenterY - 100)
+  await waitForDockPage(mobile, 3)
+  await mobile.waitForTimeout(500)
+  check(/第 3 \/ 9 页/.test(await dockLabel(mobile)), 'mobile PDF swipe up turns to the next page')
+  await swipeTouch(mobile, mobileCdp, phoneCenterX, phoneCenterY - 100, phoneCenterX, phoneCenterY + 100)
+  await waitForDockPage(mobile, 2)
+  await mobile.waitForTimeout(500)
+  check(/第 2 \/ 9 页/.test(await dockLabel(mobile)), 'mobile PDF swipe down turns to the previous page')
+
   const { width: mobilePdfStartWidth } = await mobile.locator('.pdf-canvas').boundingBox()
   for (const percent of [110, 120, 130, 140, 150, 160]) {
     await mobile.getByRole('button', { name: '放大 PDF' }).click()
@@ -765,6 +844,41 @@ async function main() {
   )
   check(mobilePdfZoom.toolbarInside, 'mobile PDF zoom toolbar stays inside the viewport at 160%')
   await shot(mobile, 'reader-mobile-pdf-zoomed')
+
+  await mobile.locator('.pdf-viewport').evaluate((element) => {
+    element.scrollTop = 0
+    window.getSelection()?.removeAllRanges()
+  })
+  await swipeTouch(mobile, mobileCdp, phoneCenterX, phoneCenterY + 110, phoneCenterX, phoneCenterY - 110)
+  await mobile.waitForTimeout(650)
+  const mobilePdfAfterScroll = await mobile.locator('.pdf-viewport').evaluate((element) => ({
+    scrollTop: element.scrollTop,
+    label: document.querySelector('.dock-label')?.textContent || '',
+  }))
+  check(
+    /第 2 \/ 9 页/.test(mobilePdfAfterScroll.label) && mobilePdfAfterScroll.scrollTop > 10,
+    'zoomed mobile PDF swipes scroll inside the page before turning',
+  )
+  await mobile.locator('.pdf-viewport').evaluate((element) => {
+    element.scrollTop = element.scrollHeight
+    window.getSelection()?.removeAllRanges()
+  })
+  await mobile.waitForTimeout(150)
+  await swipeTouch(mobile, mobileCdp, phoneCenterX, phoneCenterY + 110, phoneCenterX, phoneCenterY - 110)
+  await waitForDockPage(mobile, 3)
+  await mobile.waitForTimeout(550)
+  const mobilePdfAfterEdgeTurn = await mobile.locator('.pdf-viewport').evaluate((element) => ({
+    scrollTop: element.scrollTop,
+    label: document.querySelector('.dock-label')?.textContent || '',
+  }))
+  check(
+    /第 3 \/ 9 页/.test(mobilePdfAfterEdgeTurn.label) && mobilePdfAfterEdgeTurn.scrollTop <= 2,
+    'zoomed mobile PDF turns to the next page at the bottom edge and resets its scroll',
+  )
+  await swipeTouch(mobile, mobileCdp, phoneCenterX, phoneCenterY - 110, phoneCenterX, phoneCenterY + 110)
+  await waitForDockPage(mobile, 2)
+  await mobile.waitForTimeout(500)
+  check(/第 2 \/ 9 页/.test(await dockLabel(mobile)), 'zoomed mobile PDF turns back at the top edge')
 
   await browser.close()
 }

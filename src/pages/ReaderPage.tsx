@@ -92,6 +92,7 @@ function ReaderScreen({ bookId }: { bookId: string }) {
 
   const book = loadState.status === 'ready' ? loadState.book : undefined
   const blob = loadState.status === 'ready' ? loadState.blob : undefined
+  const pdfUsesVerticalKeys = book?.format === 'pdf'
 
   const bookmarksQuery = useLiveQuery(
     () => db.bookmarks.where('bookId').equals(bookId).toArray(),
@@ -466,6 +467,12 @@ function ReaderScreen({ bookId }: { bookId: string }) {
         handleRef.current?.prev()
         return
       }
+      if (pdfUsesVerticalKeys && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+        event.preventDefault()
+        if (event.key === 'ArrowDown') handleRef.current?.next()
+        else handleRef.current?.prev()
+        return
+      }
       if (event.key === ' ') {
         event.preventDefault()
         if (event.shiftKey) handleRef.current?.prev()
@@ -477,7 +484,7 @@ function ReaderScreen({ bookId }: { bookId: string }) {
 
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [handleReaderKey, pagePickerOpen, panelTab, settingsOpen])
+  }, [handleReaderKey, pagePickerOpen, panelTab, pdfUsesVerticalKeys, settingsOpen])
 
   const rootStyle = readerCssVars(settings.theme)
 
