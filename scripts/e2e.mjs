@@ -466,6 +466,26 @@ async function main() {
   await mobile.waitForSelector('.txt-flow p')
   await mobile.waitForTimeout(500)
   await shot(mobile, 'reader-mobile-txt')
+
+  // The fullscreen control is available on phones and reflects the real browser state.
+  const mobileFullscreen = mobile.getByRole('button', { name: '进入全屏' })
+  check(await mobileFullscreen.isVisible(), 'mobile reader shows the fullscreen button')
+  await mobileFullscreen.click()
+  await mobile.waitForFunction(() => Boolean(document.fullscreenElement), undefined, {
+    timeout: 5000,
+  })
+  check(
+    (await mobile.getByRole('button', { name: '退出全屏' }).count()) === 1,
+    'mobile fullscreen button enters browser fullscreen',
+  )
+  await shot(mobile, 'reader-mobile-fullscreen')
+  await mobile.getByRole('button', { name: '退出全屏' }).click()
+  await mobile.waitForFunction(() => !document.fullscreenElement, undefined, { timeout: 5000 })
+  check(
+    (await mobile.getByRole('button', { name: '进入全屏' }).count()) === 1,
+    'mobile fullscreen button exits browser fullscreen',
+  )
+
   const mobileStart = await dockLabel(mobile)
   await mobile.locator('.dock-arrow[aria-label="下一页"]').click()
   await mobile.waitForTimeout(450)
@@ -483,6 +503,30 @@ async function main() {
   check((await mobile.locator('.search-hit').count()) > 0, 'mobile search works in the side panel')
   await shot(mobile, 'reader-mobile-search')
   await mobile.getByRole('button', { name: '关闭侧栏' }).click()
+
+  // Simulate a browser without the Fullscreen API and verify the mobile-friendly hint.
+  await mobile.evaluate(() => {
+    Object.defineProperty(document.documentElement, 'requestFullscreen', {
+      value: undefined,
+      configurable: true,
+    })
+    Object.defineProperty(document.documentElement, 'webkitRequestFullscreen', {
+      value: undefined,
+      configurable: true,
+    })
+  })
+  await mobile.getByRole('button', { name: '进入全屏' }).click()
+  await mobile.waitForSelector('.toast-message', { timeout: 5000 })
+  const fullscreenTip = await mobile.locator('.toast-message').last().innerText()
+  check(
+    fullscreenTip.includes('不支持网页全屏') &&
+      !(await mobile.evaluate(() => Boolean(document.fullscreenElement))),
+    'unsupported mobile browsers get a fullscreen hint',
+  )
+  await shot(mobile, 'reader-mobile-fullscreen-unsupported')
+  await mobile.locator('.toast-close').last().click()
+  await mobile.waitForSelector('.toast', { state: 'detached', timeout: 5000 })
+
   await mobile.locator('.dock-position').click()
   await mobile.waitForSelector('.modal-card')
   await mobile.waitForTimeout(320)

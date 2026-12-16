@@ -104,7 +104,7 @@ export function ReaderHeader({
         </button>
         <button
           type="button"
-          className="icon-btn reader-tool hidden lg:inline-flex"
+          className="icon-btn reader-tool"
           onClick={onToggleFullscreen}
           aria-label={fullscreen ? '退出全屏' : '进入全屏'}
           title={fullscreen ? '退出全屏（F）' : '全屏阅读（F）'}

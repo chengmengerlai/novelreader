@@ -27,6 +27,12 @@ import { addReadingSeconds, db } from '../lib/db'
 import { useReaderSettings } from '../hooks/useReaderSettings'
 import { readerCssVars } from '../lib/theme'
 import {
+  exitDocumentFullscreen,
+  getFullscreenElement,
+  isFullscreenSupported,
+  requestDocumentFullscreen,
+} from '../lib/fullscreen'
+import {
   clamp,
   formatBytes,
   formatPercent,
@@ -190,10 +196,14 @@ function ReaderScreen({ bookId }: { bookId: string }) {
   }, [book, viewState.status])
 
   useEffect(() => {
-    const onChange = () => setFullscreen(Boolean(document.fullscreenElement))
+    const onChange = () => setFullscreen(getFullscreenElement() !== null)
     document.addEventListener('fullscreenchange', onChange)
+    document.addEventListener('webkitfullscreenchange', onChange)
     onChange()
-    return () => document.removeEventListener('fullscreenchange', onChange)
+    return () => {
+      document.removeEventListener('fullscreenchange', onChange)
+      document.removeEventListener('webkitfullscreenchange', onChange)
+    }
   }, [])
 
   useEffect(() => {
@@ -310,17 +320,29 @@ function ReaderScreen({ bookId }: { bookId: string }) {
   }, [viewState.status])
 
   const toggleFullscreen = useCallback(async () => {
+    const isTouch = window.matchMedia('(pointer: coarse)').matches
+    if (!isFullscreenSupported()) {
+      toast(
+        isTouch
+          ? '当前浏览器不支持网页全屏，可以试试横屏阅读。'
+          : '当前浏览器不支持全屏，可以试试 F11。',
+        'info',
+      )
+      return
+    }
     try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen()
+      if (getFullscreenElement()) {
+        await exitDocumentFullscreen()
       } else {
-        if (typeof document.documentElement.requestFullscreen !== 'function') {
-          throw new Error('Fullscreen API is unavailable')
-        }
-        await document.documentElement.requestFullscreen()
+        await requestDocumentFullscreen()
       }
     } catch {
-      toast('当前浏览器不支持全屏，可以试试 F11。', 'info')
+      toast(
+        isTouch
+          ? '暂时无法切换全屏，可以试试横屏阅读。'
+          : '暂时无法切换全屏，请再试一次或按 F11。',
+        'info',
+      )
     }
   }, [toast])
 
