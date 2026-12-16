@@ -64,9 +64,9 @@ export function TxtView({ book, blob, settings, onStateChange, handleRef }: Read
     const scroll = scrollRef.current
     const chapters = parsedRef.current?.chapters ?? []
     if (!scroll) return
-    const width = scroll.clientWidth
-    if (!width) return
     const scrollRect = scroll.getBoundingClientRect()
+    const width = scrollRect.width
+    if (!width) return
     const headings = Array.from(scroll.querySelectorAll<HTMLElement>('.txt-chapter-title'))
     const pages = chapters.map((_, index) => {
       const heading = headings[index]
@@ -89,11 +89,11 @@ export function TxtView({ book, blob, settings, onStateChange, handleRef }: Read
   const goToPage = useCallback((requestedPage: number, smooth = true) => {
     const scroll = scrollRef.current
     if (!scroll) return
-    const width = scroll.clientWidth
+    const width = scroll.getBoundingClientRect().width
     const total = totalRef.current
     if (!width || total < 1) return
     const target = clamp(Math.round(requestedPage), 1, total)
-    const maxLeft = Math.max(0, scroll.scrollWidth - scroll.clientWidth)
+    const maxLeft = Math.max(0, scroll.scrollWidth - width)
     const targetLeft = Math.min((target - 1) * width, maxLeft)
     currentRef.current = target
     progressRef.current = target / total
@@ -169,10 +169,16 @@ export function TxtView({ book, blob, settings, onStateChange, handleRef }: Read
     const scroll = scrollRef.current
     if (!scroll) return
     const update = () => {
-      const width = scroll.clientWidth
-      const height = scroll.clientHeight
+      // Measure the layout box instead of `clientWidth`: the reading area can
+      // sit at a fractional width (for example 635.125px), while clientWidth
+      // rounds to an integer. Pagination must use the same fractional width
+      // for the column width and the page step, otherwise every page turn
+      // accumulates a small offset and neighboring columns become visible.
+      const rect = scroll.getBoundingClientRect()
+      const width = rect.width
+      const height = rect.height
       setViewport((current) =>
-        Math.abs(current.width - width) < 0.5 && Math.abs(current.height - height) < 0.5
+        Math.abs(current.width - width) < 0.01 && Math.abs(current.height - height) < 0.01
           ? current
           : { width, height },
       )
@@ -191,10 +197,10 @@ export function TxtView({ book, blob, settings, onStateChange, handleRef }: Read
   useLayoutEffect(() => {
     const scroll = scrollRef.current
     if (!scroll || !parsed) return
-    const width = scroll.clientWidth
-    const height = scroll.clientHeight
+    const width = scroll.getBoundingClientRect().width
+    const height = scroll.getBoundingClientRect().height
     if (!width || !height) return
-    if (Math.abs(width - viewport.width) > 1) return
+    if (Math.abs(width - viewport.width) > 0.01) return
 
     const total = Math.max(1, Math.ceil(scroll.scrollWidth / width - 0.02))
     totalRef.current = total
@@ -211,7 +217,7 @@ export function TxtView({ book, blob, settings, onStateChange, handleRef }: Read
       cancelAnimationFrame(animationRef.current)
       animationRef.current = null
     }
-    const maxLeft = Math.max(0, scroll.scrollWidth - scroll.clientWidth)
+    const maxLeft = Math.max(0, scroll.scrollWidth - width)
     scroll.scrollLeft = Math.min((target - 1) * width, maxLeft)
     currentRef.current = target
     progressRef.current = target / total
@@ -316,7 +322,7 @@ export function TxtView({ book, blob, settings, onStateChange, handleRef }: Read
         if (!scroll || !totalRef.current) return
         const chapterIndex = Number(hit.data?.chapterIndex)
         const paragraphIndex = Number(hit.data?.paragraphIndex)
-        const width = scroll.clientWidth
+        const width = scroll.getBoundingClientRect().width
         if (!width || !Number.isFinite(chapterIndex) || !Number.isFinite(paragraphIndex)) return
         const target = scroll.querySelector<HTMLElement>(
           `[data-pid="${chapterIndex}:${paragraphIndex}"]`,

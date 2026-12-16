@@ -64,6 +64,24 @@ async function dockLabel(page) {
   return (await page.locator('.dock-label').innerText()).replace(/\s+/g, ' ').trim()
 }
 
+async function txtColumnsAligned(page) {
+  return page.evaluate(() => {
+    const scroll = document.querySelector('.txt-scroll')
+    if (!scroll) return false
+    const bounds = scroll.getBoundingClientRect()
+    for (const element of scroll.querySelectorAll('.txt-flow p, .txt-flow h2')) {
+      for (const rect of element.getClientRects()) {
+        if (rect.bottom <= bounds.top || rect.top >= bounds.bottom) continue
+        const visible = Math.min(rect.right, bounds.right) - Math.max(rect.left, bounds.left)
+        if (visible > 1 && (rect.left < bounds.left - 1 || rect.right > bounds.right + 1)) {
+          return false
+        }
+      }
+    }
+    return true
+  })
+}
+
 async function closeSidePanel(page) {
   if (await page.locator('.side-panel').count()) {
     await page.keyboard.press('Escape')
@@ -155,6 +173,18 @@ async function main() {
   check(txtNext !== txtStart, 'ArrowRight turns a TXT page')
   const scrollLeft = await page.locator('.txt-scroll').evaluate((element) => element.scrollLeft)
   check(scrollLeft > 0, 'TXT columns scroll horizontally when turning pages')
+
+  // Fractional reading widths used to accumulate a per-page column offset.
+  await page.setViewportSize({ width: 1152, height: 864 })
+  await page.waitForTimeout(600)
+  await page.locator('.dock-position').click()
+  await page.waitForSelector('.modal-card')
+  await page.getByRole('button', { name: '跳到第 8 页' }).click()
+  await page.waitForSelector('.modal-card', { state: 'detached' })
+  await page.waitForTimeout(450)
+  check(await txtColumnsAligned(page), 'TXT page columns stay aligned at fractional widths')
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.waitForTimeout(500)
 
   await page.getByRole('button', { name: '打开目录' }).click()
   await page.waitForSelector('.side-panel')
