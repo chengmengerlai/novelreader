@@ -4191,4 +4191,11 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
   }
+
+  /* Spinners communicate loading progress, so keep them moving while decorative
+     motion is reduced. A slower rotation also makes the motion gentler. */
+  .animate-spin {
+    animation-duration: 1.4s !important;
+    animation-iteration-count: infinite !important;
+  }
 }

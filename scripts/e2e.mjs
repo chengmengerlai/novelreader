@@ -527,6 +527,38 @@ async function main() {
   await mobile.locator('.toast-close').last().click()
   await mobile.waitForSelector('.toast', { state: 'detached', timeout: 5000 })
 
+  // Loading indicators must keep moving even when the phone asks for reduced motion.
+  await mobile.emulateMedia({ reducedMotion: 'reduce' })
+  const spinner = await mobile.evaluate(async () => {
+    const probe = document.createElement('div')
+    probe.className = 'animate-spin'
+    probe.style.cssText =
+      'position:fixed;left:0;top:0;width:16px;height:16px;opacity:0;pointer-events:none'
+    document.body.append(probe)
+    const style = () => getComputedStyle(probe)
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    const firstTransform = style().transform
+    await new Promise((resolve) => setTimeout(resolve, 280))
+    const result = {
+      reduced: matchMedia('(prefers-reduced-motion: reduce)').matches,
+      animationName: style().animationName,
+      animationDuration: style().animationDuration,
+      iterationCount: style().animationIterationCount,
+      isRotating: firstTransform !== style().transform,
+    }
+    probe.remove()
+    return result
+  })
+  check(
+    spinner.reduced &&
+      spinner.animationName === 'spin' &&
+      spinner.animationDuration === '1.4s' &&
+      spinner.iterationCount === 'infinite' &&
+      spinner.isRotating,
+    'loading spinner keeps rotating when reduced motion is enabled',
+  )
+  await mobile.emulateMedia({ reducedMotion: 'no-preference' })
+
   await mobile.locator('.dock-position').click()
   await mobile.waitForSelector('.modal-card')
   await mobile.waitForTimeout(320)
