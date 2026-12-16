@@ -18,6 +18,9 @@ import {
   DEFAULT_SETTINGS,
   FONT_STACKS,
   PAGE_WIDTH_PX,
+  PDF_ZOOM_MAX,
+  PDF_ZOOM_MIN,
+  PDF_ZOOM_STEP,
   READER_THEME_ORDER,
   THEMES,
 } from '../../lib/theme'
@@ -206,13 +209,25 @@ export function SettingsPanel({
                     value={settings.pdfZoom}
                     display={`${Math.round(settings.pdfZoom * 100)}%`}
                     onDecrease={() =>
-                      onChange({ pdfZoom: clamp(settings.pdfZoom - 0.1, 0.6, 2.4) })
+                      onChange({
+                        pdfZoom: clamp(
+                          Math.round((settings.pdfZoom - PDF_ZOOM_STEP) * 10) / 10,
+                          PDF_ZOOM_MIN,
+                          PDF_ZOOM_MAX,
+                        ),
+                      })
                     }
                     onIncrease={() =>
-                      onChange({ pdfZoom: clamp(settings.pdfZoom + 0.1, 0.6, 2.4) })
+                      onChange({
+                        pdfZoom: clamp(
+                          Math.round((settings.pdfZoom + PDF_ZOOM_STEP) * 10) / 10,
+                          PDF_ZOOM_MIN,
+                          PDF_ZOOM_MAX,
+                        ),
+                      })
                     }
-                    decreaseDisabled={settings.pdfZoom <= 0.6}
-                    increaseDisabled={settings.pdfZoom >= 2.4}
+                    decreaseDisabled={settings.pdfZoom <= PDF_ZOOM_MIN}
+                    increaseDisabled={settings.pdfZoom >= PDF_ZOOM_MAX}
                   />
                 </div>
                 <p className="settings-note">

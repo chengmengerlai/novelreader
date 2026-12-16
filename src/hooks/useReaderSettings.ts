@@ -10,6 +10,8 @@ import {
   DEFAULT_SETTINGS,
   FONT_STACKS,
   PAGE_WIDTH_PX,
+  PDF_ZOOM_MAX,
+  PDF_ZOOM_MIN,
   READER_SETTINGS_KEY,
   READER_THEME_ORDER,
   THEMES,
@@ -34,7 +36,11 @@ function sanitize(raw: Partial<ReaderSettings> | null | undefined): ReaderSettin
     lineHeight: clamp(Number(value.lineHeight) || DEFAULT_SETTINGS.lineHeight, 1.4, 2.5),
     pageWidth,
     pdfFit,
-    pdfZoom: clamp(Number(value.pdfZoom) || DEFAULT_SETTINGS.pdfZoom, 0.6, 2.4),
+    pdfZoom: clamp(
+      Number(value.pdfZoom) || DEFAULT_SETTINGS.pdfZoom,
+      PDF_ZOOM_MIN,
+      PDF_ZOOM_MAX,
+    ),
   }
 }
 

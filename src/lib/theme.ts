@@ -108,6 +108,10 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   pdfZoom: 1,
 }
 
+export const PDF_ZOOM_MIN = 0.6
+export const PDF_ZOOM_MAX = 2.4
+export const PDF_ZOOM_STEP = 0.1
+
 export const READER_SETTINGS_KEY = 'shiye-reader-settings-v1'
 
 export function readerCssVars(theme: ReaderThemeName): CSSProperties {

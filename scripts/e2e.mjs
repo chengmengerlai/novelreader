@@ -115,6 +115,7 @@ async function main() {
     viewport: { width: 1440, height: 1000 },
     deviceScaleFactor: 1,
     locale: 'zh-CN',
+    permissions: ['clipboard-read', 'clipboard-write'],
   })
   const page = await context.newPage()
   attachDiagnostics(page, 'desktop')
@@ -355,6 +356,63 @@ async function main() {
   check(/第 1 \/ 9 页/.test(pdfStart), 'PDF opens on page 1 of 9')
   await shot(page, 'reader-pdf')
 
+  // PDF.js paints a text layer over the canvas. Verify it stays aligned and
+  // that real browser selection + Ctrl+C still copies the page's text.
+  check(
+    (await page.locator('.pdf-text-layer').count()) === 1,
+    'PDF exposes a text layer above the rendered canvas',
+  )
+  await page.locator('.reader-dock .dock-arrow[aria-label="下一页"]').click()
+  await page.waitForFunction(
+    () => (document.querySelector('.dock-label')?.textContent || '').includes('第 2 / 9 页'),
+    undefined,
+    { timeout: 10000 },
+  )
+  await page.waitForSelector('.pdf-text-layer span', { timeout: 10000 })
+  await page.waitForTimeout(350)
+  const pdfTextGeometry = await page.evaluate(() => {
+    const canvas = document.querySelector('.pdf-canvas').getBoundingClientRect()
+    const layer = document.querySelector('.pdf-text-layer').getBoundingClientRect()
+    return {
+      canvas: { x: canvas.x, y: canvas.y, width: canvas.width, height: canvas.height },
+      layer: { x: layer.x, y: layer.y, width: layer.width, height: layer.height },
+      spans: document.querySelectorAll('.pdf-text-layer span').length,
+    }
+  })
+  check(
+    pdfTextGeometry.spans > 0 &&
+      Math.abs(pdfTextGeometry.canvas.x - pdfTextGeometry.layer.x) < 1.5 &&
+      Math.abs(pdfTextGeometry.canvas.y - pdfTextGeometry.layer.y) < 1.5 &&
+      Math.abs(pdfTextGeometry.canvas.width - pdfTextGeometry.layer.width) < 2 &&
+      Math.abs(pdfTextGeometry.canvas.height - pdfTextGeometry.layer.height) < 2,
+    'PDF text layer is laid out over the matching canvas area',
+  )
+  const pdfSelected = await page.locator('.pdf-text-layer').evaluate((layer) => {
+    const range = document.createRange()
+    range.selectNodeContents(layer)
+    const selection = window.getSelection()
+    selection?.removeAllRanges()
+    selection?.addRange(range)
+    return selection?.toString() || ''
+  })
+  await page.keyboard.press('Control+C')
+  await page.waitForTimeout(250)
+  const pdfCopied = await page.evaluate(() =>
+    navigator.clipboard.readText().catch(() => ''),
+  )
+  check(
+    pdfSelected.trim().length > 20 && pdfCopied.trim().length > 20,
+    'PDF text can be selected and copied with Ctrl+C',
+  )
+  await page.evaluate(() => window.getSelection()?.removeAllRanges())
+  await page.locator('.reader-dock .dock-arrow[aria-label="上一页"]').click()
+  await page.waitForFunction(
+    () => (document.querySelector('.dock-label')?.textContent || '').includes('第 1 / 9 页'),
+    undefined,
+    { timeout: 10000 },
+  )
+  await page.waitForTimeout(350)
+
   await page.getByRole('button', { name: '打开目录' }).click()
   await page.waitForSelector('.side-panel')
   await page.waitForTimeout(340)
@@ -390,6 +448,50 @@ async function main() {
   await page.waitForSelector('.settings-panel')
   await page.getByRole('button', { name: '恢复默认设置' }).click()
   await closeSettings(page)
+
+  const { width: pdfWidthBeforeToolbarZoom } = await page.locator('.pdf-canvas').boundingBox()
+  await page.getByRole('button', { name: '放大 PDF' }).click()
+  await page.waitForFunction(() => document.querySelector('.pdf-zoom-value')?.textContent?.trim() === '110%')
+  await page.waitForFunction(
+    (width) => document.querySelector('.pdf-canvas')?.getBoundingClientRect().width > width * 1.05,
+    pdfWidthBeforeToolbarZoom,
+    { timeout: 10000 },
+  )
+  await page.waitForTimeout(350)
+  const toolbarZoom = await page.evaluate(() => {
+    const canvas = document.querySelector('.pdf-canvas')
+    const layer = document.querySelector('.pdf-text-layer')
+    const canvasRect = canvas.getBoundingClientRect()
+    const layerRect = layer.getBoundingClientRect()
+    return {
+      label: document.querySelector('.pdf-zoom-value')?.textContent?.trim(),
+      layerAligned:
+        Math.abs(canvasRect.x - layerRect.x) < 1.5 &&
+        Math.abs(canvasRect.y - layerRect.y) < 1.5 &&
+        Math.abs(canvasRect.width - layerRect.width) < 2 &&
+        Math.abs(canvasRect.height - layerRect.height) < 2,
+      textLayerVisible: getComputedStyle(layer).visibility === 'visible',
+    }
+  })
+  const { width: pdfWidthAfterToolbarZoom } = await page.locator('.pdf-canvas').boundingBox()
+  check(
+    toolbarZoom.label === '110%' &&
+      Math.abs(pdfWidthAfterToolbarZoom / pdfWidthBeforeToolbarZoom - 1.1) < 0.02 &&
+      toolbarZoom.layerAligned &&
+      toolbarZoom.textLayerVisible,
+    'PDF zoom toolbar enlarges the page and its text layer proportionally',
+  )
+  await page.getByRole('button', { name: /当前缩放 110%/ }).click()
+  await page.waitForFunction(
+    (width) => Math.abs((document.querySelector('.pdf-canvas')?.getBoundingClientRect().width || 0) - width) < 1.5,
+    pdfWidthBeforeToolbarZoom,
+    { timeout: 10000 },
+  )
+  await page.waitForTimeout(350)
+  check(
+    (await page.locator('.pdf-zoom-value').innerText()).trim() === '100%',
+    'PDF zoom percentage restores the page to 100%',
+  )
 
   await page.getByRole('button', { name: '搜索书中内容' }).click()
   await page.waitForSelector('.search-field input')
@@ -443,6 +545,7 @@ async function main() {
     isMobile: true,
     hasTouch: true,
     locale: 'zh-CN',
+    permissions: ['clipboard-read', 'clipboard-write'],
   })
   const mobile = await mobileContext.newPage()
   attachDiagnostics(mobile, 'mobile')
@@ -563,6 +666,105 @@ async function main() {
   await mobile.waitForSelector('.modal-card')
   await mobile.waitForTimeout(320)
   await shot(mobile, 'reader-mobile-page-picker')
+
+  // Mobile PDF: text stays copyable and proportional zoom scrolls inside the
+  // viewer instead of widening the reader page or moving the toolbar offscreen.
+  await mobile.locator('.modal-foot .btn-outline').click()
+  await mobile.waitForSelector('.modal-card', { state: 'detached' })
+  await backToLibrary(mobile)
+  await mobile.locator('input[type=file]').setInputFiles(samplePdf)
+  await mobile.waitForFunction(() => document.querySelectorAll('.book-card').length === 2, undefined, {
+    timeout: 90000,
+  })
+  await mobile.waitForFunction(() => !document.querySelector('.import-chip'), undefined, {
+    timeout: 30000,
+  })
+  await mobile.locator('.book-card').filter({ has: mobile.locator('.format-badge-pdf') }).first()
+    .locator('.book-cover-button').click()
+  await waitForNoOverlay(mobile, 'pdf')
+  await mobile.waitForSelector('.pdf-canvas.is-ready', { timeout: 30000 })
+  await mobile.locator('.reader-dock .dock-arrow[aria-label="下一页"]').click()
+  await mobile.waitForSelector('.pdf-text-layer span', { timeout: 10000 })
+  await mobile.waitForTimeout(400)
+  const mobilePdfSelection = await mobile.locator('.pdf-text-layer').evaluate((layer) => {
+    const range = document.createRange()
+    range.selectNodeContents(layer)
+    const selection = window.getSelection()
+    selection?.removeAllRanges()
+    selection?.addRange(range)
+    return selection?.toString() || ''
+  })
+  await mobile.keyboard.press('Control+C')
+  await mobile.waitForTimeout(250)
+  const mobilePdfClipboard = await mobile.evaluate(() =>
+    navigator.clipboard.readText().catch(() => ''),
+  )
+  check(
+    mobilePdfSelection.trim().length > 20 && mobilePdfClipboard.trim().length > 20,
+    'PDF text remains selectable and copyable in the mobile viewport',
+  )
+  await mobile.evaluate(() => window.getSelection()?.removeAllRanges())
+
+  const { width: mobilePdfStartWidth } = await mobile.locator('.pdf-canvas').boundingBox()
+  for (const percent of [110, 120, 130, 140, 150, 160]) {
+    await mobile.getByRole('button', { name: '放大 PDF' }).click()
+    await mobile.waitForFunction(
+      (expected) => document.querySelector('.pdf-zoom-value')?.textContent?.trim() === `${expected}%`,
+      percent,
+      { timeout: 10000 },
+    )
+  }
+  await mobile.waitForFunction(
+    () => getComputedStyle(document.querySelector('.pdf-text-layer')).visibility === 'visible',
+    undefined,
+    { timeout: 10000 },
+  )
+  await mobile.waitForTimeout(450)
+  const mobilePdfZoom = await mobile.evaluate((startWidth) => {
+    const viewport = document.querySelector('.pdf-viewport')
+    const canvas = document.querySelector('.pdf-canvas')
+    const layer = document.querySelector('.pdf-text-layer')
+    const toolbar = document.querySelector('.pdf-zoom-bar')
+    const canvasRect = canvas.getBoundingClientRect()
+    const layerRect = layer.getBoundingClientRect()
+    const toolbarRect = toolbar.getBoundingClientRect()
+    viewport.scrollLeft = 120
+    return {
+      ratio: canvasRect.width / startWidth,
+      label: document.querySelector('.pdf-zoom-value')?.textContent?.trim(),
+      documentWidth: document.documentElement.scrollWidth,
+      viewportWidth: window.innerWidth,
+      scrollWidth: viewport.scrollWidth,
+      clientWidth: viewport.clientWidth,
+      scrollLeft: viewport.scrollLeft,
+      toolbarInside:
+        toolbarRect.left >= 0 &&
+        toolbarRect.right <= window.innerWidth &&
+        toolbarRect.top >= 0 &&
+        toolbarRect.bottom <= window.innerHeight,
+      textAligned:
+        Math.abs(canvasRect.x - layerRect.x) < 1.5 &&
+        Math.abs(canvasRect.y - layerRect.y) < 1.5 &&
+        Math.abs(canvasRect.width - layerRect.width) < 1.5 &&
+        Math.abs(canvasRect.height - layerRect.height) < 1.5,
+      spans: layer.querySelectorAll('span').length,
+    }
+  }, mobilePdfStartWidth)
+  check(
+    mobilePdfZoom.label === '160%' &&
+      Math.abs(mobilePdfZoom.ratio - 1.6) < 0.04 &&
+      mobilePdfZoom.spans > 0 &&
+      mobilePdfZoom.textAligned,
+    'mobile PDF zoom enlarges both canvas and copyable text layer proportionally',
+  )
+  check(
+    mobilePdfZoom.documentWidth <= mobilePdfZoom.viewportWidth + 1 &&
+      mobilePdfZoom.scrollWidth > mobilePdfZoom.clientWidth &&
+      mobilePdfZoom.scrollLeft > 0,
+    'mobile PDF zoom scrolls inside the viewer without widening the page',
+  )
+  check(mobilePdfZoom.toolbarInside, 'mobile PDF zoom toolbar stays inside the viewport at 160%')
+  await shot(mobile, 'reader-mobile-pdf-zoomed')
 
   await browser.close()
 }

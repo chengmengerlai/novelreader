@@ -6,14 +6,21 @@ import {
   useRef,
   useState,
 } from 'react'
+import { Minus, Plus } from 'lucide-react'
 import type { Bookmark, SearchHit, TocItem } from '../../types'
 import {
   buildPdfFallbackToc,
   extractPdfPageText,
   loadPdfOutline,
   openPdf,
+  pdfjsLib,
   type PDFDocumentProxy,
 } from '../../lib/pdf'
+import {
+  PDF_ZOOM_MAX,
+  PDF_ZOOM_MIN,
+  PDF_ZOOM_STEP,
+} from '../../lib/theme'
 import { clamp } from '../../lib/utils'
 import type { ReaderViewProps } from './viewTypes'
 import { LoadingSpinner } from '../ui/LoadingSpinner'
@@ -41,16 +48,20 @@ export function PdfView({
   book,
   blob,
   settings,
+  onChangeSettings,
   onStateChange,
   handleRef,
 }: ReaderViewProps) {
   const viewportRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const textLayerRef = useRef<HTMLDivElement>(null)
   const pdfRef = useRef<PDFDocumentProxy | null>(null)
   const currentPageRef = useRef(1)
   const numPagesRef = useRef(0)
   const tocRef = useRef<TocItem[]>([])
   const searchTokenRef = useRef(0)
+  const lastZoomRef = useRef(settings.pdfZoom)
+  const zoomAnchorRef = useRef<{ x: number; y: number; page: number } | null>(null)
   const onStateChangeRef = useRef(onStateChange)
   onStateChangeRef.current = onStateChange
 
@@ -155,6 +166,25 @@ export function PdfView({
     }
   }, [])
 
+  // Keep the spot being read near the middle of the viewport when the zoom
+  // changes. The scroll position is restored after the larger/smaller canvas
+  // has actually been swapped in by the render effect below.
+  useLayoutEffect(() => {
+    if (lastZoomRef.current === settings.pdfZoom) return
+    lastZoomRef.current = settings.pdfZoom
+    const viewport = viewportRef.current
+    const canvas = canvasRef.current
+    if (!viewport || !canvas) return
+    const viewportRect = viewport.getBoundingClientRect()
+    const canvasRect = canvas.getBoundingClientRect()
+    if (!canvasRect.width || !canvasRect.height) return
+    zoomAnchorRef.current = {
+      x: (viewportRect.left + viewport.clientWidth / 2 - canvasRect.left) / canvasRect.width,
+      y: (viewportRect.top + viewport.clientHeight / 2 - canvasRect.top) / canvasRect.height,
+      page: currentPageRef.current,
+    }
+  }, [settings.pdfZoom])
+
   // Publish the page state once the document and its table of contents exist.
   useEffect(() => {
     if (!pdf || !numPages || !toc.length) return
@@ -189,21 +219,30 @@ export function PdfView({
 
   useEffect(() => {
     viewportRef.current?.scrollTo({ top: 0, left: 0 })
+    zoomAnchorRef.current = null
   }, [currentPage])
 
   // Render the current page to an offscreen canvas, then swap it in. That keeps
   // the previous page visible while zooming or flipping, avoiding white flashes.
+  // A pdf.js text layer is rendered at the exact same viewport size so the
+  // transparent text sits over the canvas and remains selectable and copyable.
   useEffect(() => {
     const doc = pdf
     if (!doc || !currentPage) return
     if (!viewportSize.width || !viewportSize.height) return
+    const textHost = textLayerRef.current
 
     let cancelled = false
     let currentTask: { cancel?: () => void } | null = null
+    let currentTextLayer: { cancel?: () => void } | null = null
     let pageProxy: Awaited<ReturnType<PDFDocumentProxy['getPage']>> | null = null
 
     const render = async () => {
       setPageError(null)
+      if (textHost) {
+        textHost.replaceChildren()
+        textHost.style.visibility = 'hidden'
+      }
       try {
         pageProxy = await doc.getPage(currentPage)
         if (cancelled) return
@@ -235,8 +274,36 @@ export function PdfView({
         const renderViewport = pageProxy.getViewport({ scale: fitScale * pixelRatio })
         const task = pageProxy.render({ canvasContext: context, viewport: renderViewport })
         currentTask = task
-        await task.promise
+
+        let textLayerReady = false
+        let textTask: Promise<void> | null = null
+        if (textHost) {
+          // TextLayer consumes this CSS variable for its font size and
+          // dimensions, so it must match the CSS viewport used by the canvas.
+          textHost.style.setProperty('--scale-factor', String(viewport.scale))
+          const textLayer = new pdfjsLib.TextLayer({
+            textContentSource: pageProxy.streamTextContent(),
+            container: textHost,
+            viewport,
+          })
+          currentTextLayer = textLayer
+          textTask = textLayer.render().then(
+            () => {
+              textLayerReady = true
+            },
+            (error: unknown) => {
+              if (cancelled) throw error
+              // A text-layer problem must not prevent the page image from
+              // rendering (for example on a PDF with no extractable text).
+              textHost.replaceChildren()
+            },
+          )
+        }
+
+        await Promise.all([task.promise, textTask ?? Promise.resolve()])
         if (cancelled) return
+        currentTask = null
+        currentTextLayer = null
 
         const canvas = canvasRef.current
         if (!canvas) return
@@ -249,17 +316,48 @@ export function PdfView({
         visibleContext.drawImage(offscreen, 0, 0)
         offscreen.width = 0
         offscreen.height = 0
+        if (textHost) {
+          textHost.style.visibility = textLayerReady ? 'visible' : 'hidden'
+        }
+
+        const anchor = zoomAnchorRef.current
+        if (anchor) {
+          const viewportElement = viewportRef.current
+          if (viewportElement && anchor.page === currentPageRef.current) {
+            const canvasRect = canvas.getBoundingClientRect()
+            const viewportRect = viewportElement.getBoundingClientRect()
+            const contentLeft = canvasRect.left - viewportRect.left + viewportElement.scrollLeft
+            const contentTop = canvasRect.top - viewportRect.top + viewportElement.scrollTop
+            viewportElement.scrollLeft = Math.max(
+              0,
+              contentLeft + anchor.x * canvasRect.width - viewportElement.clientWidth / 2,
+            )
+            viewportElement.scrollTop = Math.max(
+              0,
+              contentTop + anchor.y * canvasRect.height - viewportElement.clientHeight / 2,
+            )
+          }
+          zoomAnchorRef.current = null
+        }
         setHasRenderedPage(true)
       } catch (error) {
         const name = (error as { name?: string } | undefined)?.name
-        if (name !== 'RenderingCancelledException' && !cancelled) {
+        if (
+          name !== 'RenderingCancelledException' &&
+          name !== 'AbortException' &&
+          !cancelled
+        ) {
           setPageError('这一页渲染失败了，翻到下一页试试看。')
         }
       } finally {
-        try {
-          pageProxy?.cleanup()
-        } catch {
-          // Ignore cleanup errors from cancelled renders.
+        // Do not clean up a cancelled render: the next render may already be
+        // using the same cached page proxy.
+        if (!cancelled) {
+          try {
+            pageProxy?.cleanup()
+          } catch {
+            // Ignore cleanup errors from finished renders.
+          }
         }
       }
     }
@@ -272,6 +370,11 @@ export function PdfView({
         currentTask?.cancel?.()
       } catch {
         // The rendering task may have finished already.
+      }
+      try {
+        currentTextLayer?.cancel?.()
+      } catch {
+        // The text layer may have finished already.
       }
     }
   }, [
@@ -339,8 +442,54 @@ export function PdfView({
     [goToPage],
   )
 
+  const zoomPercent = Math.round(settings.pdfZoom * 100)
+  const changeZoom = (nextZoom: number) => {
+    if (!onChangeSettings) return
+    onChangeSettings({
+      pdfZoom: clamp(
+        Math.round(nextZoom * 10) / 10,
+        PDF_ZOOM_MIN,
+        PDF_ZOOM_MAX,
+      ),
+    })
+  }
+  const zoomStep = (direction: -1 | 1) =>
+    changeZoom(settings.pdfZoom + direction * PDF_ZOOM_STEP)
+
   return (
     <div className="reader-paper pdf-paper">
+      <div className="pdf-zoom-bar" role="group" aria-label="PDF 按比例缩放">
+        <button
+          type="button"
+          className="pdf-zoom-button"
+          onClick={() => zoomStep(-1)}
+          disabled={!onChangeSettings || settings.pdfZoom <= PDF_ZOOM_MIN}
+          aria-label="缩小 PDF"
+          title={`缩小 ${PDF_ZOOM_STEP * 100}%`}
+        >
+          <Minus size={15} strokeWidth={2} />
+        </button>
+        <button
+          type="button"
+          className="pdf-zoom-value"
+          onClick={() => changeZoom(1)}
+          disabled={!onChangeSettings}
+          aria-label={`当前缩放 ${zoomPercent}%，点击恢复 100%`}
+          title="恢复 100%"
+        >
+          {zoomPercent}%
+        </button>
+        <button
+          type="button"
+          className="pdf-zoom-button"
+          onClick={() => zoomStep(1)}
+          disabled={!onChangeSettings || settings.pdfZoom >= PDF_ZOOM_MAX}
+          aria-label="放大 PDF"
+          title={`放大 ${PDF_ZOOM_STEP * 100}%`}
+        >
+          <Plus size={15} strokeWidth={2} />
+        </button>
+      </div>
       <div ref={viewportRef} className="pdf-viewport" aria-label={`《${book.title}》PDF 页面`}>
         <div className="pdf-page-frame">
           <div className="pdf-canvas-shell">
@@ -349,6 +498,7 @@ export function PdfView({
               className={hasRenderedPage ? 'pdf-canvas is-ready' : 'pdf-canvas'}
               aria-label={`第 ${currentPage} 页`}
             />
+            <div ref={textLayerRef} className="pdf-text-layer" />
             {!hasRenderedPage && !pageError && (
               <div className="pdf-page-loader" role="status">
                 <LoadingSpinner size={22} />

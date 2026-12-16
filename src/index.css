@@ -2252,6 +2252,7 @@
     --reader-shadow: 0 36px 74px -38px rgba(61, 41, 20, 0.48), 0 10px 24px -18px rgba(61, 41, 20, 0.26);
     position: relative;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto;
     height: 100vh;
     height: 100dvh;
@@ -2403,6 +2404,7 @@
   .reader-stage {
     position: relative;
     z-index: 1;
+    min-width: 0;
     min-height: 0;
     padding: 16px clamp(16px, 3.2vw, 56px) 0;
   }
@@ -2550,6 +2552,7 @@
 
   /* PDF */
   .pdf-paper {
+    min-width: 0;
     max-width: 1160px;
     overflow: visible;
     border: none;
@@ -2569,6 +2572,67 @@
     overscroll-behavior: contain;
     scrollbar-width: thin;
     scrollbar-color: color-mix(in srgb, var(--reader-muted) 40%, transparent) transparent;
+  }
+
+  .pdf-zoom-bar {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 14;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    border: 1px solid var(--reader-dock-border);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--reader-dock) 90%, transparent);
+    box-shadow: 0 12px 28px -18px rgba(45, 30, 15, 0.55), 0 3px 10px -6px rgba(45, 30, 15, 0.2);
+    color: var(--reader-ink-soft);
+    backdrop-filter: blur(16px) saturate(1.1);
+    -webkit-backdrop-filter: blur(16px) saturate(1.1);
+  }
+
+  .pdf-zoom-button,
+  .pdf-zoom-value {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 34px;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    font-variant-numeric: tabular-nums;
+    transition: background 0.16s ease, color 0.16s ease, transform 0.16s ease;
+  }
+
+  .pdf-zoom-button {
+    width: 34px;
+    padding: 0;
+  }
+
+  .pdf-zoom-value {
+    min-width: 48px;
+    padding: 0 5px;
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+  }
+
+  .pdf-zoom-button:hover:not(:disabled),
+  .pdf-zoom-value:hover:not(:disabled) {
+    background: var(--reader-accent-soft);
+    color: var(--reader-accent-strong);
+  }
+
+  .pdf-zoom-button:active:not(:disabled),
+  .pdf-zoom-value:active:not(:disabled) {
+    transform: scale(0.94);
+  }
+
+  .pdf-zoom-button:disabled,
+  .pdf-zoom-value:disabled {
+    opacity: 0.36;
   }
 
   .pdf-page-frame {
@@ -2594,6 +2658,57 @@
 
   .pdf-canvas.is-ready {
     opacity: 1;
+  }
+
+  .pdf-text-layer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 2;
+    overflow: clip;
+    color: transparent;
+    line-height: 1;
+    text-align: initial;
+    text-size-adjust: none;
+    -webkit-text-size-adjust: none;
+    forced-color-adjust: none;
+    transform-origin: 0 0;
+    caret-color: CanvasText;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  .pdf-text-layer :is(span, br) {
+    position: absolute;
+    color: transparent;
+    white-space: pre;
+    cursor: text;
+    transform-origin: 0% 0%;
+  }
+
+  .pdf-text-layer > :not(.markedContent),
+  .pdf-text-layer .markedContent span:not(.markedContent) {
+    z-index: 1;
+  }
+
+  .pdf-text-layer span.markedContent {
+    top: 0;
+    height: 0;
+  }
+
+  .pdf-text-layer span[role="img"] {
+    cursor: default;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .pdf-text-layer ::selection {
+    color: transparent;
+    background: var(--reader-selection);
+  }
+
+  .pdf-text-layer br::selection {
+    background: transparent;
   }
 
   .reader-root[data-theme="night"] .pdf-canvas {
@@ -4026,6 +4141,17 @@
 
     .pdf-page-frame {
       padding: 8px;
+    }
+
+    /* On phones the zoom toolbar sits in a reserved band above the page, so it
+       never covers text while the PDF is enlarged or scrolled. */
+    .pdf-paper {
+      padding-top: 56px;
+    }
+
+    .pdf-zoom-bar {
+      top: 8px;
+      right: 10px;
     }
 
     .page-tap-zone {

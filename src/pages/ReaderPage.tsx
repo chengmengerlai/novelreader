@@ -563,6 +563,7 @@ function ReaderScreen({ bookId }: { bookId: string }) {
     book: activeBook,
     blob: activeBlob,
     settings,
+    onChangeSettings: updateSettings,
     onStateChange: handleViewStateChange,
     handleRef,
   }
