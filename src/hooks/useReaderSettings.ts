@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type {
   FontKey,
+  FontSource,
   PageWidth,
   PdfFit,
   ReaderSettings,
@@ -8,7 +9,6 @@ import type {
 } from '../types'
 import {
   DEFAULT_SETTINGS,
-  FONT_STACKS,
   PAGE_WIDTH_PX,
   PDF_ZOOM_MAX,
   PDF_ZOOM_MIN,
@@ -16,6 +16,7 @@ import {
   READER_THEME_ORDER,
   THEMES,
 } from '../lib/theme'
+import { FONT_STACKS, isBundledFontKey } from '../lib/fonts'
 import { clamp } from '../lib/utils'
 
 function sanitize(raw: Partial<ReaderSettings> | null | undefined): ReaderSettings {
@@ -23,7 +24,18 @@ function sanitize(raw: Partial<ReaderSettings> | null | undefined): ReaderSettin
   const theme = READER_THEME_ORDER.includes(value.theme as ReaderThemeName)
     ? (value.theme as ReaderThemeName)
     : DEFAULT_SETTINGS.theme
-  const fontKey = value.fontKey && value.fontKey in FONT_STACKS ? (value.fontKey as FontKey) : DEFAULT_SETTINGS.fontKey
+  const requestedFontKey =
+    value.fontKey && value.fontKey in FONT_STACKS ? (value.fontKey as FontKey) : undefined
+  let fontKey = requestedFontKey ?? DEFAULT_SETTINGS.fontKey
+  const fontSource: FontSource =
+    value.fontSource === 'bundled' || value.fontSource === 'system'
+      ? value.fontSource
+      : requestedFontKey && !isBundledFontKey(requestedFontKey)
+        ? 'system'
+        : DEFAULT_SETTINGS.fontSource
+  if (fontSource === 'bundled' && !isBundledFontKey(fontKey)) {
+    fontKey = DEFAULT_SETTINGS.fontKey
+  }
   const pageWidth =
     value.pageWidth && value.pageWidth in PAGE_WIDTH_PX
       ? (value.pageWidth as PageWidth)
@@ -31,6 +43,7 @@ function sanitize(raw: Partial<ReaderSettings> | null | undefined): ReaderSettin
   const pdfFit: PdfFit = value.pdfFit === 'width' ? 'width' : 'page'
   return {
     theme: theme in THEMES ? theme : 'paper',
+    fontSource,
     fontKey,
     fontSize: clamp(Number(value.fontSize) || DEFAULT_SETTINGS.fontSize, 14, 30),
     lineHeight: clamp(Number(value.lineHeight) || DEFAULT_SETTINGS.lineHeight, 1.4, 2.5),

@@ -6,7 +6,8 @@ import {
 } from 'react'
 import ePub, { EpubCFI } from 'epubjs'
 import type { Bookmark, ReaderViewState, SearchHit, TocItem } from '../../types'
-import { FONT_STACKS, PAGE_WIDTH_PX, THEMES } from '../../lib/theme'
+import { bundledFontFaceCss, fontStackFor } from '../../lib/fonts'
+import { PAGE_WIDTH_PX, THEMES } from '../../lib/theme'
 import { cleanInlineText, clamp } from '../../lib/utils'
 import type { ReaderViewProps } from './viewTypes'
 
@@ -14,8 +15,13 @@ const EPUB_STYLE_ID = 'shiye-reader-style'
 
 function buildEpubCss(settings: ReaderViewProps['settings']) {
   const palette = THEMES[settings.theme]
-  const font = FONT_STACKS[settings.fontKey].stack
+  const font = fontStackFor(settings.fontSource, settings.fontKey)
+  const bundledFace =
+    settings.fontSource === 'bundled'
+      ? bundledFontFaceCss(settings.fontKey, document.baseURI)
+      : ''
   return `
+    ${bundledFace}
     html {
       background: ${palette.paper} !important;
       font-size: ${settings.fontSize}px !important;
@@ -77,7 +83,7 @@ function buildEpubCss(settings: ReaderViewProps['settings']) {
 }
 
 function reflowKey(settings: ReaderViewProps['settings']) {
-  return `${settings.fontKey}:${settings.fontSize}:${settings.lineHeight}`
+  return `${settings.fontSource}:${settings.fontKey}:${settings.fontSize}:${settings.lineHeight}`
 }
 
 function injectReaderStyle(doc: Document, css: string) {

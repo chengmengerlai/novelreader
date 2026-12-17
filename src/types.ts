@@ -4,6 +4,8 @@ export type ReaderThemeName = 'paper' | 'sage' | 'night'
 
 export type FontKey = 'serif' | 'sans' | 'kai' | 'fangsong'
 
+export type FontSource = 'bundled' | 'system'
+
 export type PageWidth = 'narrow' | 'standard' | 'wide'
 
 export type PdfFit = 'page' | 'width'
@@ -53,6 +55,7 @@ export type BookmarkDraft = Omit<Bookmark, 'id' | 'bookId' | 'createdAt'>
 
 export interface ReaderSettings {
   theme: ReaderThemeName
+  fontSource: FontSource
   fontKey: FontKey
   fontSize: number
   lineHeight: number

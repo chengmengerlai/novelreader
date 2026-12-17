@@ -10,13 +10,13 @@ import {
 import type {
   BookFormat,
   FontKey,
+  FontSource,
   PageWidth,
   ReaderSettings,
   ReaderThemeName,
 } from '../../types'
 import {
   DEFAULT_SETTINGS,
-  FONT_STACKS,
   PAGE_WIDTH_PX,
   PDF_ZOOM_MAX,
   PDF_ZOOM_MIN,
@@ -24,6 +24,13 @@ import {
   READER_THEME_ORDER,
   THEMES,
 } from '../../lib/theme'
+import {
+  BUNDLED_FONT_KEYS,
+  FONT_KEYS,
+  FONT_STACKS,
+  fontStackFor,
+  isBundledFontKey,
+} from '../../lib/fonts'
 import { clamp, cn } from '../../lib/utils'
 
 interface SettingsPanelProps {
@@ -148,6 +155,16 @@ export function SettingsPanel({
 }: SettingsPanelProps) {
   if (!open) return null
   const isPdf = format === 'pdf'
+  const fontKeys = settings.fontSource === 'bundled' ? BUNDLED_FONT_KEYS : FONT_KEYS
+
+  const selectFontSource = (fontSource: FontSource) => {
+    if (fontSource === settings.fontSource) return
+    if (fontSource === 'bundled' && !isBundledFontKey(settings.fontKey)) {
+      onChange({ fontSource, fontKey: DEFAULT_SETTINGS.fontKey })
+      return
+    }
+    onChange({ fontSource })
+  }
 
   return (
     <>
@@ -237,9 +254,32 @@ export function SettingsPanel({
             </>
           ) : (
             <>
-              <Section title="正文字体" hint="选一个读起来舒服的">
-                <div className="font-grid">
-                  {(Object.keys(FONT_STACKS) as FontKey[]).map((key) => (
+              <Section
+                title="正文字体"
+                hint={settings.fontSource === 'bundled' ? '预装 Noto' : '使用本机字体'}
+              >
+                <div className="segmented font-source" role="group" aria-label="字体来源">
+                  <button
+                    type="button"
+                    className={cn(settings.fontSource === 'bundled' && 'is-active')}
+                    onClick={() => selectFontSource('bundled')}
+                    aria-pressed={settings.fontSource === 'bundled'}
+                  >
+                    预装字体
+                    <small>随站提供</small>
+                  </button>
+                  <button
+                    type="button"
+                    className={cn(settings.fontSource === 'system' && 'is-active')}
+                    onClick={() => selectFontSource('system')}
+                    aria-pressed={settings.fontSource === 'system'}
+                  >
+                    系统字体
+                    <small>使用本机</small>
+                  </button>
+                </div>
+                <div className={cn('font-grid', settings.fontSource === 'bundled' && 'is-bundled')}>
+                  {fontKeys.map((key: FontKey) => (
                     <button
                       key={key}
                       type="button"
@@ -247,11 +287,31 @@ export function SettingsPanel({
                       onClick={() => onChange({ fontKey: key })}
                       aria-pressed={settings.fontKey === key}
                     >
-                      <span style={{ fontFamily: FONT_STACKS[key].stack }}>文</span>
-                      <small>{FONT_STACKS[key].label}</small>
+                      {/* Preview the bundled face only after it is selected, so
+                          opening settings never fetches the other 7.78 MB font. */}
+                      <span
+                        style={{
+                          fontFamily:
+                            settings.fontSource === 'bundled' && settings.fontKey === key && isBundledFontKey(key)
+                              ? fontStackFor('bundled', key)
+                              : FONT_STACKS[key].stack,
+                        }}
+                      >
+                        文
+                      </span>
+                      <small>
+                        {settings.fontSource === 'bundled'
+                          ? `Noto ${FONT_STACKS[key].label}`
+                          : FONT_STACKS[key].label}
+                      </small>
                     </button>
                   ))}
                 </div>
+                <p className="settings-note">
+                  {settings.fontSource === 'bundled'
+                    ? '使用随站预装的完整 Noto 可变字体，不依赖本机是否安装。首次使用会下载所选字体。'
+                    : '使用设备已有的字体，不加载预装字体；实际字形取决于操作系统和已安装的字体。'}
+                </p>
               </Section>
 
               <Section title="字号" hint="更舒服的阅读距离">

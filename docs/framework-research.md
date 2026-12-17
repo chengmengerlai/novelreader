@@ -35,7 +35,7 @@
 | PDF | **[PDF.js](https://github.com/mozilla/pdf.js)（pdfjs-dist 4.10）** | Firefox 同源的 PDF 渲染引擎，支持 worker、页面渲染、目录大纲、文本提取 |
 | TXT | 浏览器 `TextDecoder` + CSS 多栏排版 | 纯文本解析很薄；用真实 DOM 分栏能得到准确页数、精确页码跳转和完整的中文排版控制 |
 | 本地存储 | **Dexie.js / IndexedDB** | 原文件、封面、进度、书签都持久化在浏览器，无需后端 |
-| 图标 / 字体 | **lucide-react** / **Noto Serif SC Variable** | 统一视觉语言；字体随项目打包，不依赖在线 CDN |
+| 图标 / 字体 | **lucide-react** / **Noto Serif SC、Noto Sans SC（完整 WOFF2 可变字体）** | 统一阅读字形；作为可选预装字体随项目提供，不依赖在线 CDN；默认使用系统字体 |
 
 ## 3. 为什么不全用同一个引擎
 

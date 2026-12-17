@@ -1,10 +1,29 @@
 @import "tailwindcss";
 
+/* The reader's bundled fonts are complete variable WOFF2 files. Interface
+   chrome below uses local fonts, so opening the library or choosing system
+   fonts never downloads these files. */
+@font-face {
+  font-family: "Noto Serif SC Variable";
+  src: url("../assets/fonts/noto/NotoSerifSC-VF.woff2") format("woff2");
+  font-weight: 200 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Noto Sans SC Variable";
+  src: url("../assets/fonts/noto/NotoSansSC-VF.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
-  --font-sans: "Noto Sans SC Variable", "Noto Sans SC", "Inter", "SF Pro Text", "PingFang SC",
-    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --font-display: "Noto Serif SC Variable", "Noto Serif SC", "Source Han Serif SC",
-    "Songti SC", "STSong", "SimSun", Georgia, serif;
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-display: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC",
+    "Iowan Old Style", Georgia, serif;
   --paper-noise: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.38'/%3E%3C/svg%3E");
 
   /* Default reader palette (also used by modals portaled outside .reader-root). */
@@ -3672,6 +3691,10 @@
     gap: 8px;
   }
 
+  .font-grid.is-bundled {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .font-card {
     display: flex;
     flex-direction: column;
@@ -3813,6 +3836,10 @@
     color: var(--reader-muted);
     font-size: 11px;
     line-height: 1.75;
+  }
+
+  .font-source {
+    margin-bottom: 1px;
   }
 
   .settings-reset {

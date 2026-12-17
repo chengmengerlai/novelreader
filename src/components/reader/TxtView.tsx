@@ -10,7 +10,8 @@ import {
 import type { Bookmark, ReaderViewState, SearchHit, TocItem } from '../../types'
 import type { ParsedTxtBook } from '../../lib/txt'
 import { readTxtFile, searchTxtChapters } from '../../lib/txt'
-import { FONT_STACKS, PAGE_WIDTH_PX } from '../../lib/theme'
+import { fontStackFor } from '../../lib/fonts'
+import { PAGE_WIDTH_PX } from '../../lib/theme'
 import { clamp } from '../../lib/utils'
 import { waitForLoadingSpinnerPaint } from '../ui/LoadingSpinner'
 import type { ReaderViewProps } from './viewTypes'
@@ -234,6 +235,7 @@ export function TxtView({ book, blob, settings, onStateChange, handleRef }: Read
     parsed,
     viewport.width,
     viewport.height,
+    settings.fontSource,
     settings.fontKey,
     settings.fontSize,
     settings.lineHeight,
@@ -365,7 +367,7 @@ export function TxtView({ book, blob, settings, onStateChange, handleRef }: Read
           className="txt-flow"
           style={{
             columnWidth: viewport.width ? `${viewport.width}px` : undefined,
-            fontFamily: FONT_STACKS[settings.fontKey].stack,
+            fontFamily: fontStackFor(settings.fontSource, settings.fontKey),
             fontSize: `${settings.fontSize}px`,
             lineHeight: settings.lineHeight,
           }}

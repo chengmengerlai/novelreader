@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import type { FontKey, PageWidth, ReaderSettings, ReaderThemeName } from '../types'
+import type { PageWidth, ReaderSettings, ReaderThemeName } from '../types'
 
 export interface ThemePalette {
   label: string
@@ -71,27 +71,6 @@ export const THEMES: Record<ReaderThemeName, ThemePalette> = {
 
 export const READER_THEME_ORDER: ReaderThemeName[] = ['paper', 'sage', 'night']
 
-export const FONT_STACKS: Record<FontKey, { label: string; stack: string }> = {
-  serif: {
-    label: '宋体',
-    stack:
-      '"Noto Serif SC Variable", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif',
-  },
-  sans: {
-    label: '黑体',
-    stack:
-      '"Noto Sans SC Variable", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "SimHei", sans-serif',
-  },
-  kai: {
-    label: '楷体',
-    stack: '"LXGW WenKai Screen", "Kaiti SC", "STKaiti", "KaiTi", "KaiTi_GB2312", "Noto Serif SC Variable", serif',
-  },
-  fangsong: {
-    label: '仿宋',
-    stack: '"FangSong", "STFangsong", "FangSong_GB2312", "Noto Serif SC Variable", serif',
-  },
-}
-
 export const PAGE_WIDTH_PX: Record<PageWidth, number> = {
   narrow: 640,
   standard: 760,
@@ -100,6 +79,7 @@ export const PAGE_WIDTH_PX: Record<PageWidth, number> = {
 
 export const DEFAULT_SETTINGS: ReaderSettings = {
   theme: 'paper',
+  fontSource: 'system',
   fontKey: 'serif',
   fontSize: 19,
   lineHeight: 1.9,

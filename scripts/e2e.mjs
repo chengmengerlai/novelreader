@@ -201,6 +201,28 @@ async function main() {
   await openBookByFormat(page, 'txt')
   await page.waitForSelector('.txt-flow p', { timeout: 15000 })
   await page.waitForTimeout(500)
+  const systemSerif = await page.evaluate(() => {
+    return {
+      fontFamily: getComputedStyle(document.querySelector('.txt-flow')).fontFamily,
+      settings: JSON.parse(localStorage.getItem('shiye-reader-settings-v1') || '{}'),
+      loadedFaces: Array.from(document.fonts)
+        .filter((face) => face.status === 'loaded')
+        .map((face) => face.family.replace(/["']/g, '')),
+      fontAssets: performance
+        .getEntriesByType('resource')
+        .map((entry) => entry.name)
+        .filter((url) => /\.woff2(?:[?#]|$)/i.test(url)),
+    }
+  })
+  check(
+    systemSerif.settings.fontSource === 'system' &&
+      systemSerif.settings.fontKey === 'serif' &&
+      systemSerif.fontFamily.includes('Songti SC') &&
+      !systemSerif.fontFamily.includes('Noto Serif SC Variable') &&
+      !systemSerif.loadedFaces.includes('Noto Serif SC Variable') &&
+      systemSerif.fontAssets.length === 0,
+    'new readers default to system serif without downloading a bundled font',
+  )
   const txtStart = await dockLabel(page)
   console.log('TXT dock:', txtStart)
   check(/第 1 \/ \d+ 页/.test(txtStart), 'TXT opens on page 1 with a page count')
@@ -290,6 +312,16 @@ async function main() {
   await page.getByRole('button', { name: '阅读设置' }).click()
   await page.waitForSelector('.settings-panel')
   await page.getByRole('button', { name: /^米黄主题/ }).click()
+  check(
+    (await page.locator('.font-source button', { hasText: '预装字体' }).count()) === 1 &&
+      (await page.locator('.font-source button', { hasText: '打包字体' }).count()) === 0 &&
+      (await page.locator('.font-source button', { hasText: '系统字体' }).getAttribute('aria-pressed')) === 'true',
+    'settings name the embedded fonts 预装字体 and default to system fonts',
+  )
+  await page.getByRole('button', { name: /预装字体/ }).click()
+  await page.waitForFunction(
+    () => getComputedStyle(document.querySelector('.txt-flow')).fontFamily.includes('Noto Serif SC Variable'),
+  )
   await page.locator('.font-card', { hasText: '黑体' }).click()
   await page.waitForFunction(
     () => getComputedStyle(document.querySelector('.txt-flow')).fontFamily.includes('Noto Sans SC Variable'),
@@ -304,7 +336,7 @@ async function main() {
     const fontAssets = performance
       .getEntriesByType('resource')
       .map((entry) => entry.name)
-      .filter((url) => /noto-sans-sc[^/]*\.woff2/i.test(url))
+      .filter((url) => /notosanssc-vf[^/]*\.woff2/i.test(url))
     return {
       loadedFaces: fontFaces.length,
       fontAssets: fontAssets.length,
@@ -317,7 +349,40 @@ async function main() {
     bundledSans.loadedFaces > 0 &&
       bundledSans.fontAssets > 0 &&
       bundledSans.allLocal,
-    'bundled Noto Sans SC (Source Han Sans) loads locally for the sans reader font',
+    'bundled Noto Sans SC WOFF2 loads locally for the sans reader font',
+  )
+  await page.getByRole('button', { name: /系统字体/ }).click()
+  await page.waitForFunction(() => {
+    const family = getComputedStyle(document.querySelector('.txt-flow')).fontFamily
+    return !family.includes('Noto Sans SC Variable') && !family.includes('Noto Serif SC Variable')
+  })
+  await page.locator('.font-card', { hasText: '楷体' }).click()
+  const systemFont = await page.evaluate(() => {
+    const settings = JSON.parse(localStorage.getItem('shiye-reader-settings-v1') || '{}')
+    return {
+      fontFamily: getComputedStyle(document.querySelector('.txt-flow')).fontFamily,
+      fontSource: settings.fontSource,
+      fontKey: settings.fontKey,
+    }
+  })
+  check(
+    systemFont.fontSource === 'system' &&
+      systemFont.fontKey === 'kai' &&
+      systemFont.fontFamily.includes('KaiTi') &&
+      !systemFont.fontFamily.includes('Noto Serif SC Variable') &&
+      !systemFont.fontFamily.includes('Noto Sans SC Variable'),
+    'system font mode applies local KaiTi without referencing bundled Noto fonts',
+  )
+  await page.getByRole('button', { name: /预装字体/ }).click()
+  await page.waitForFunction(
+    () => getComputedStyle(document.querySelector('.txt-flow')).fontFamily.includes('Noto Serif SC Variable'),
+  )
+  const bundledAgain = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem('shiye-reader-settings-v1') || '{}'),
+  )
+  check(
+    bundledAgain.fontSource === 'bundled' && bundledAgain.fontKey === 'serif',
+    'switching from a system-only font to 预装字体 uses Noto Serif',
   )
   await page.locator('.font-card', { hasText: '宋体' }).click()
   await closeSettings(page)
