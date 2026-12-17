@@ -31,6 +31,10 @@ function check(condition, message) {
   else console.log(`ok: ${message}`)
 }
 
+function firstFamily(fontFamily) {
+  return fontFamily.split(',')[0].trim().replace(/^["']|["']$/g, '').toLowerCase()
+}
+
 function attachDiagnostics(page, label) {
   page.on('pageerror', (error) => {
     consoleErrors.push(`[${label}] pageerror: ${error.stack || error.message}`)
@@ -217,6 +221,7 @@ async function main() {
   check(
     systemSerif.settings.fontSource === 'system' &&
       systemSerif.settings.fontKey === 'serif' &&
+      firstFamily(systemSerif.fontFamily) === 'serif' &&
       systemSerif.fontFamily.includes('Songti SC') &&
       !systemSerif.fontFamily.includes('Noto Serif SC Variable') &&
       !systemSerif.loadedFaces.includes('Noto Serif SC Variable') &&

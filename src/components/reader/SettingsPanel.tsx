@@ -310,7 +310,7 @@ export function SettingsPanel({
                 <p className="settings-note">
                   {settings.fontSource === 'bundled'
                     ? '使用随站预装的完整 Noto 可变字体，不依赖本机是否安装。首次使用会下载所选字体。'
-                    : '使用设备已有的字体，不加载预装字体；实际字形取决于操作系统和已安装的字体。'}
+                    : '优先使用浏览器默认字体；默认字体不含中文时，再使用本机中文字体。不加载预装字体，实际字形取决于浏览器和已安装的字体。'}
                 </p>
               </Section>
 
