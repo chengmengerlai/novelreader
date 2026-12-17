@@ -102,6 +102,8 @@ export interface SearchHit {
 export interface BookViewHandle {
   next: () => void
   prev: () => void
+  /** PDF only: scroll the current page, turning it when the scroll edge is reached. */
+  scrollVertically?: (direction: -1 | 1) => void
   goToPage: (page: number) => void
   goToPercent: (percent: number) => void
   openTocItem: (item: TocItem) => void

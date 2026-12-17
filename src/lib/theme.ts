@@ -80,7 +80,7 @@ export const FONT_STACKS: Record<FontKey, { label: string; stack: string }> = {
   sans: {
     label: '黑体',
     stack:
-      '"Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "SimHei", sans-serif',
+      '"Noto Sans SC Variable", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "SimHei", sans-serif',
   },
   kai: {
     label: '楷体',

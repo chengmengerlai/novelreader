@@ -29,6 +29,9 @@ import { LoadingSpinner } from '../ui/LoadingSpinner'
 const PAGE_PADDING = 22
 const PDF_SWIPE_DISTANCE = 55
 const PDF_WHEEL_LOCK_MS = 450
+const PDF_KEY_SCROLL_RATIO = 0.12
+const PDF_KEY_SCROLL_MIN = 48
+const PDF_KEY_SCROLL_MAX = 120
 
 interface PdfTouchStart {
   x: number
@@ -224,6 +227,38 @@ export function PdfView({
       setCurrentPage(target)
     },
     [],
+  )
+
+  // Up/Down scroll through a page that is taller than the viewport. Once the
+  // page is at the matching scroll edge, another press turns it. A page that
+  // already fits is at both edges, so the first press turns it immediately.
+  const scrollVertically = useCallback(
+    (direction: -1 | 1) => {
+      const viewport = viewportRef.current
+      if (!viewport) return
+      const canScrollY = viewport.scrollHeight - viewport.clientHeight > 2
+      const atTop = viewport.scrollTop <= 2
+      const atBottom =
+        viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 2
+      if (!canScrollY || (direction > 0 ? atBottom : atTop)) {
+        const nextPage = currentPageRef.current + direction
+        if (nextPage < 1 || nextPage > numPagesRef.current) return
+        // Reset before asking React to swap pages so rapid key presses cannot
+        // mistake the old page's bottom for the new page's position.
+        viewport.scrollTo({ top: 0, left: 0 })
+        goToPage(nextPage)
+        return
+      }
+      const step = Math.round(
+        clamp(
+          viewport.clientHeight * PDF_KEY_SCROLL_RATIO,
+          PDF_KEY_SCROLL_MIN,
+          PDF_KEY_SCROLL_MAX,
+        ),
+      )
+      viewport.scrollBy({ top: direction * step, behavior: 'auto' })
+    },
+    [goToPage],
   )
 
   useEffect(() => {
@@ -448,6 +483,7 @@ export function PdfView({
     () => ({
       next: () => goToPage(currentPageRef.current + 1),
       prev: () => goToPage(currentPageRef.current - 1),
+      scrollVertically,
       goToPage,
       goToPercent: (percent: number) => {
         if (!numPagesRef.current) return
@@ -496,7 +532,7 @@ export function PdfView({
         if (Number.isFinite(page)) goToPage(page)
       },
     }),
-    [goToPage],
+    [goToPage, scrollVertically],
   )
 
   const zoomPercent = Math.round(settings.pdfZoom * 100)

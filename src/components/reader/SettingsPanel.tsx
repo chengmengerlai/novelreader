@@ -231,7 +231,7 @@ export function SettingsPanel({
                   />
                 </div>
                 <p className="settings-note">
-                  上下滑动、滚动鼠标滚轮或按 ↑ / ↓ 可以翻页。放大后先在页内滚动，到达页面上下边缘后再翻页。
+                  上下滑动或滚动鼠标滚轮可以翻页；放大后先在页内滚动，到达页面上下边缘后再翻页。按 ↑ / ↓ 会先上下滚动当前页，到达页顶或页底后再翻页。
                 </p>
               </Section>
             </>
@@ -325,15 +325,14 @@ export function SettingsPanel({
           <section className="shortcut-card" aria-label="快捷键">
             <h3>顺手的小快捷键</h3>
             <div className="shortcut-grid">
-              <span>
-                <kbd>←</kbd><kbd>→</kbd>
-                {isPdf && (
-                  <>
-                    <kbd>↑</kbd><kbd>↓</kbd>
-                  </>
-                )}
-              </span>
+              <span><kbd>←</kbd><kbd>→</kbd></span>
               <span>上一页 / 下一页</span>
+              {isPdf && (
+                <>
+                  <span><kbd>↑</kbd><kbd>↓</kbd></span>
+                  <span>滚动当前页，到边缘后翻页</span>
+                </>
+              )}
               <span><kbd>空格</kbd></span><span>下一页（Shift 为上一页）</span>
               <span><kbd>B</kbd></span><span>添加或移除当前书签</span>
               <span><kbd>T</kbd><kbd>/</kbd></span><span>目录 / 搜索</span>

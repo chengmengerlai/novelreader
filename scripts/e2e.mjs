@@ -76,6 +76,13 @@ async function waitForDockPage(page, expected) {
   )
 }
 
+async function pdfScrollMetrics(page) {
+  return page.locator('.pdf-viewport').evaluate((element) => ({
+    top: element.scrollTop,
+    max: Math.max(0, element.scrollHeight - element.clientHeight),
+  }))
+}
+
 async function swipeTouch(page, cdp, startX, startY, endX, endY) {
   await cdp.send('Input.dispatchTouchEvent', {
     type: 'touchStart',
@@ -283,6 +290,36 @@ async function main() {
   await page.getByRole('button', { name: '阅读设置' }).click()
   await page.waitForSelector('.settings-panel')
   await page.getByRole('button', { name: /^米黄主题/ }).click()
+  await page.locator('.font-card', { hasText: '黑体' }).click()
+  await page.waitForFunction(
+    () => getComputedStyle(document.querySelector('.txt-flow')).fontFamily.includes('Noto Sans SC Variable'),
+  )
+  const bundledSans = await page.evaluate(async () => {
+    await document.fonts.load('700 18px "Noto Sans SC Variable"', '思源黑体')
+    const fontFaces = Array.from(document.fonts).filter(
+      (face) =>
+        face.family.replace(/["']/g, '') === 'Noto Sans SC Variable' &&
+        face.status === 'loaded',
+    )
+    const fontAssets = performance
+      .getEntriesByType('resource')
+      .map((entry) => entry.name)
+      .filter((url) => /noto-sans-sc[^/]*\.woff2/i.test(url))
+    return {
+      loadedFaces: fontFaces.length,
+      fontAssets: fontAssets.length,
+      allLocal:
+        fontAssets.length > 0 &&
+        fontAssets.every((url) => new URL(url).origin === location.origin),
+    }
+  })
+  check(
+    bundledSans.loadedFaces > 0 &&
+      bundledSans.fontAssets > 0 &&
+      bundledSans.allLocal,
+    'bundled Noto Sans SC (Source Han Sans) loads locally for the sans reader font',
+  )
+  await page.locator('.font-card', { hasText: '宋体' }).click()
   await closeSettings(page)
 
   await backToLibrary(page)
@@ -555,9 +592,139 @@ async function main() {
   await waitForDockPage(page, 5)
   check(
     /第 5 \/ 9 页/.test(await dockLabel(page)),
-    'ArrowUp and ArrowDown turn PDF pages vertically',
+    'ArrowUp and ArrowDown turn a PDF page that already fits its viewport',
   )
   await page.waitForTimeout(400)
+
+  // On a zoomed PDF the arrow keys scroll inside the page first. Reaching an
+  // edge alone does not turn; the next press at that edge does.
+  for (const percent of [110, 120, 130, 140, 150, 160]) {
+    await page.getByRole('button', { name: '放大 PDF' }).click()
+    await page.waitForFunction(
+      (expected) => document.querySelector('.pdf-zoom-value')?.textContent?.trim() === `${expected}%`,
+      percent,
+      { timeout: 10000 },
+    )
+  }
+  await page.waitForFunction(
+    () => getComputedStyle(document.querySelector('.pdf-text-layer')).visibility === 'visible',
+    undefined,
+    { timeout: 10000 },
+  )
+  await page.waitForTimeout(450)
+  await page.locator('.pdf-viewport').evaluate((element) => {
+    element.scrollTop = 0
+  })
+  const arrowScrollStart = await pdfScrollMetrics(page)
+  check(arrowScrollStart.max > 50, 'zoomed desktop PDF has room to scroll with arrow keys')
+  await page.keyboard.press('ArrowDown')
+  await page.waitForTimeout(180)
+  const arrowAfterFirstDown = await pdfScrollMetrics(page)
+  check(
+    arrowAfterFirstDown.top > 10 && /第 5 \/ 9 页/.test(await dockLabel(page)),
+    'ArrowDown scrolls down inside a tall PDF page without turning it',
+  )
+  let arrowDownPresses = 0
+  while (arrowDownPresses < 30) {
+    const position = await pdfScrollMetrics(page)
+    if (position.top >= position.max - 2) break
+    await page.keyboard.press('ArrowDown')
+    await page.waitForTimeout(50)
+    arrowDownPresses += 1
+  }
+  const arrowAtBottom = await pdfScrollMetrics(page)
+  check(
+    arrowAtBottom.max > 50 &&
+      arrowAtBottom.top >= arrowAtBottom.max - 2 &&
+      /第 5 \/ 9 页/.test(await dockLabel(page)),
+    'ArrowDown keeps scrolling a zoomed PDF to the bottom before turning',
+  )
+  await page.keyboard.press('ArrowDown')
+  await waitForDockPage(page, 6)
+  await page.waitForTimeout(450)
+  const arrowAfterBottomTurn = await pdfScrollMetrics(page)
+  check(
+    /第 6 \/ 9 页/.test(await dockLabel(page)) && arrowAfterBottomTurn.top <= 2,
+    'ArrowDown at the bottom turns the PDF page and resets to the new page top',
+  )
+
+  let arrowToBottomPresses = 0
+  while (arrowToBottomPresses < 30) {
+    const position = await pdfScrollMetrics(page)
+    if (position.top >= position.max - 2) break
+    await page.keyboard.press('ArrowDown')
+    await page.waitForTimeout(50)
+    arrowToBottomPresses += 1
+  }
+  const beforeArrowUp = await pdfScrollMetrics(page)
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(180)
+  const afterArrowUp = await pdfScrollMetrics(page)
+  check(
+    beforeArrowUp.top > 50 &&
+      afterArrowUp.top < beforeArrowUp.top - 10 &&
+      /第 6 \/ 9 页/.test(await dockLabel(page)),
+    'ArrowUp scrolls up inside a tall PDF page without turning it',
+  )
+  let arrowUpPresses = 0
+  while (arrowUpPresses < 30) {
+    const position = await pdfScrollMetrics(page)
+    if (position.top <= 2) break
+    await page.keyboard.press('ArrowUp')
+    await page.waitForTimeout(50)
+    arrowUpPresses += 1
+  }
+  check(
+    (await pdfScrollMetrics(page)).top <= 2 && /第 6 \/ 9 页/.test(await dockLabel(page)),
+    'ArrowUp scrolls a zoomed PDF back to the top before turning',
+  )
+  await page.keyboard.press('ArrowUp')
+  await waitForDockPage(page, 5)
+  await page.waitForTimeout(450)
+  check(
+    /第 5 \/ 9 页/.test(await dockLabel(page)) &&
+      (await pdfScrollMetrics(page)).top <= 2,
+    'ArrowUp at the top turns to the previous PDF page and resets scroll',
+  )
+
+  // At the end of the book there is no next page to turn to; keep the last
+  // page at its bottom edge instead of snapping it back to the top.
+  await page.locator('.dock-position').click()
+  await page.waitForSelector('#page-picker-input')
+  await page.locator('#page-picker-input').fill('9')
+  await page.locator('.modal-foot .btn-primary').click()
+  await page.waitForSelector('.modal-card', { state: 'detached' })
+  await waitForDockPage(page, 9)
+  await page.waitForTimeout(500)
+  let lastPageScrollPresses = 0
+  while (lastPageScrollPresses < 30) {
+    const position = await pdfScrollMetrics(page)
+    if (position.top >= position.max - 2) break
+    await page.keyboard.press('ArrowDown')
+    await page.waitForTimeout(50)
+    lastPageScrollPresses += 1
+  }
+  const lastPageBottom = await pdfScrollMetrics(page)
+  await page.keyboard.press('ArrowDown')
+  await page.waitForTimeout(250)
+  const lastPageAfterExtraDown = await pdfScrollMetrics(page)
+  check(
+    lastPageBottom.max > 50 &&
+      lastPageAfterExtraDown.top >= lastPageBottom.max - 2 &&
+      /第 9 \/ 9 页/.test(await dockLabel(page)),
+    'ArrowDown at the last PDF page bottom stays on the last page without resetting scroll',
+  )
+
+  await page.getByRole('button', { name: /当前缩放 160%/ }).click()
+  await page.waitForFunction(
+    () => document.querySelector('.pdf-zoom-value')?.textContent?.trim() === '100%',
+    undefined,
+    { timeout: 10000 },
+  )
+  await page.waitForTimeout(500)
+  await page.locator('.pdf-viewport').evaluate((element) => {
+    element.scrollTop = 0
+  })
 
   await page.getByRole('button', { name: '搜索书中内容' }).click()
   await page.waitForSelector('.search-field input')

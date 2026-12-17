@@ -469,8 +469,7 @@ function ReaderScreen({ bookId }: { bookId: string }) {
       }
       if (pdfUsesVerticalKeys && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
         event.preventDefault()
-        if (event.key === 'ArrowDown') handleRef.current?.next()
-        else handleRef.current?.prev()
+        handleRef.current?.scrollVertically?.(event.key === 'ArrowDown' ? 1 : -1)
         return
       }
       if (event.key === ' ') {
