@@ -73,7 +73,7 @@ pnpm preview    # http://127.0.0.1:4173
 ### 设置说明
 
 1. 在仓库的 **Settings → Pages → Build and deployment** 中，将 **Source** 设为 **GitHub Actions**。
-2. 确认 **Custom domain** 为 `novelreader.euarne.com`；DNS 使用 CNAME `novelreader` → `chengmengerlai.github.io`。DNS 检查通过后开启 **Enforce HTTPS**。
+2.  **Custom domain** 为 `novelreader.euarne.com`。
 3. 推送 `main`，或在 **Actions** 中手动运行 `Deploy to GitHub Pages`。
 
 > 书库保存在 IndexedDB，按域名隔离。本地预览 `127.0.0.1:4173` 和正式域名 `novelreader.euarne.com` 各自拥有独立书库，打开正式站时需重新导入书籍。
