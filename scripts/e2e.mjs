@@ -680,11 +680,32 @@ async function main() {
   )
   await page.keyboard.press('ArrowUp')
   await waitForDockPage(page, 5)
-  await page.waitForTimeout(450)
+  await page.waitForFunction(
+    () => {
+      const viewport = document.querySelector('.pdf-viewport')
+      return (
+        !!viewport &&
+        viewport.scrollHeight - viewport.clientHeight > 50 &&
+        viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 2
+      )
+    },
+    undefined,
+    { timeout: 10000 },
+  )
+  const previousPageBottom = await pdfScrollMetrics(page)
   check(
     /第 5 \/ 9 页/.test(await dockLabel(page)) &&
-      (await pdfScrollMetrics(page)).top <= 2,
-    'ArrowUp at the top turns to the previous PDF page and resets scroll',
+      previousPageBottom.max > 50 &&
+      previousPageBottom.top >= previousPageBottom.max - 2,
+    'ArrowUp at the top turns to the previous PDF page at its bottom edge',
+  )
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(180)
+  const afterPreviousPageUp = await pdfScrollMetrics(page)
+  check(
+    afterPreviousPageUp.top < previousPageBottom.top - 10 &&
+      /第 5 \/ 9 页/.test(await dockLabel(page)),
+    'the next ArrowUp scrolls the previous PDF page upward instead of turning again',
   )
 
   // At the end of the book there is no next page to turn to; keep the last

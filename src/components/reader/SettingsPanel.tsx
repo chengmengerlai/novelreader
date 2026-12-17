@@ -231,7 +231,7 @@ export function SettingsPanel({
                   />
                 </div>
                 <p className="settings-note">
-                  上下滑动或滚动鼠标滚轮可以翻页；放大后先在页内滚动，到达页面上下边缘后再翻页。按 ↑ / ↓ 会先上下滚动当前页，到达页顶或页底后再翻页。
+                  上下滑动或滚动鼠标滚轮可以翻页；放大后先在页内滚动，到达页面上下边缘后再翻页。按 ↑ / ↓ 会先上下滚动当前页；到达页底后再按 ↓ 翻到下一页，到达页顶后再按 ↑ 翻到上一页，并停在上一页底部。
                 </p>
               </Section>
             </>
@@ -330,7 +330,7 @@ export function SettingsPanel({
               {isPdf && (
                 <>
                   <span><kbd>↑</kbd><kbd>↓</kbd></span>
-                  <span>滚动当前页，到边缘后翻页</span>
+                  <span>滚动当前页；向上翻页停在页底</span>
                 </>
               )}
               <span><kbd>空格</kbd></span><span>下一页（Shift 为上一页）</span>

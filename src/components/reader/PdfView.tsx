@@ -78,6 +78,9 @@ export function PdfView({
   const zoomAnchorRef = useRef<{ x: number; y: number; page: number } | null>(null)
   const wheelLockRef = useRef(0)
   const touchStartRef = useRef<PdfTouchStart | null>(null)
+  const pendingPageLandingRef = useRef<{ page: number; edge: 'bottom' } | null>(
+    null,
+  )
   const onStateChangeRef = useRef(onStateChange)
   onStateChangeRef.current = onStateChange
 
@@ -99,6 +102,7 @@ export function PdfView({
     setToc([])
     setHasRenderedPage(false)
     setPageError(null)
+    pendingPageLandingRef.current = null
     tocRef.current = []
     pdfRef.current = null
     numPagesRef.current = 0
@@ -222,6 +226,9 @@ export function PdfView({
       const total = numPagesRef.current
       if (!total) return
       const target = clamp(Math.round(requestedPage), 1, total)
+      // A pending edge landing belongs to the vertical arrow turn that set
+      // it; any other page navigation starts from a normal position.
+      pendingPageLandingRef.current = null
       if (target === currentPageRef.current) return
       currentPageRef.current = target
       setCurrentPage(target)
@@ -247,6 +254,12 @@ export function PdfView({
         // mistake the old page's bottom for the new page's position.
         viewport.scrollTo({ top: 0, left: 0 })
         goToPage(nextPage)
+        if (direction < 0) {
+          // Turning back from the top should reveal the previous page's
+          // bottom edge. Apply it after that page has rendered so scrollHeight
+          // describes the incoming page rather than the outgoing one.
+          pendingPageLandingRef.current = { page: nextPage, edge: 'bottom' }
+        }
         return
       }
       const step = Math.round(
@@ -430,6 +443,23 @@ export function PdfView({
             )
           }
           zoomAnchorRef.current = null
+        }
+
+        const viewportElement = viewportRef.current
+        const pendingLanding = pendingPageLandingRef.current
+        if (
+          viewportElement &&
+          pendingLanding?.page === currentPage &&
+          pendingLanding.edge === 'bottom'
+        ) {
+          // The canvas now has the incoming page's dimensions, so scroll to
+          // its real bottom. A page shorter than the viewport naturally clamps
+          // to its top, which is also its bottom.
+          viewportElement.scrollTo({
+            top: viewportElement.scrollHeight,
+            left: 0,
+          })
+          pendingPageLandingRef.current = null
         }
         setHasRenderedPage(true)
       } catch (error) {
