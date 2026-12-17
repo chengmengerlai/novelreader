@@ -31,10 +31,6 @@ function check(condition, message) {
   else console.log(`ok: ${message}`)
 }
 
-function firstFamily(fontFamily) {
-  return fontFamily.split(',')[0].trim().replace(/^["']|["']$/g, '').toLowerCase()
-}
-
 function attachDiagnostics(page, label) {
   page.on('pageerror', (error) => {
     consoleErrors.push(`[${label}] pageerror: ${error.stack || error.message}`)
@@ -168,6 +164,17 @@ async function main() {
   await page.waitForSelector('.library-page')
   await page.waitForTimeout(400)
   await shot(page, 'library-empty', { fullPage: true })
+  const rootFonts = await page.evaluate(() => {
+    const style = getComputedStyle(document.documentElement)
+    return {
+      sans: style.getPropertyValue('--font-sans').trim(),
+      display: style.getPropertyValue('--font-display').trim(),
+    }
+  })
+  check(
+    rootFonts.sans === 'sans-serif' && rootFonts.display === 'serif',
+    'interface typography uses browser serif/sans-serif generics without named font overrides',
+  )
 
   // Add the built-in sample, then import the EPUB and PDF sample files through the file input.
   await page.getByRole('button', { name: '试读样书' }).first().click()
@@ -221,8 +228,7 @@ async function main() {
   check(
     systemSerif.settings.fontSource === 'system' &&
       systemSerif.settings.fontKey === 'serif' &&
-      firstFamily(systemSerif.fontFamily) === 'serif' &&
-      systemSerif.fontFamily.includes('Songti SC') &&
+      systemSerif.fontFamily.trim() === 'serif' &&
       !systemSerif.fontFamily.includes('Noto Serif SC Variable') &&
       !systemSerif.loadedFaces.includes('Noto Serif SC Variable') &&
       systemSerif.fontAssets.length === 0,

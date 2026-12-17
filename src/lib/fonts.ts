@@ -8,21 +8,20 @@ export const BUNDLED_FONT_KEYS: BundledFontKey[] = ['serif', 'sans']
 export const FONT_KEYS: FontKey[] = ['serif', 'sans', 'kai', 'fangsong']
 
 /**
- * The default 宋体/黑体 styles start with a generic family, so the browser
- * chooses its default serif/sans-serif first; the named CJK fonts below cover
- * characters (usually Chinese) that the chosen default cannot render.
- * 楷体/仿宋 are explicit style choices and keep their named font first.
+ * The default 宋体/黑体 styles contain only the browser's generic families.
+ * Do not name Songti, SimSun, YaHei, etc. here: explicit names override the
+ * browser's default font choices. The browser selects the generic family and
+ * fills missing glyphs from local fonts. 楷体/仿宋 are explicit style choices
+ * and keep their named font first.
  */
 export const FONT_STACKS: Record<FontKey, { label: string; stack: string }> = {
   serif: {
     label: '宋体',
-    stack:
-      'serif, "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC"',
+    stack: 'serif',
   },
   sans: {
     label: '黑体',
-    stack:
-      'sans-serif, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "SimHei", "Noto Sans CJK SC"',
+    stack: 'sans-serif',
   },
   kai: {
     label: '楷体',
