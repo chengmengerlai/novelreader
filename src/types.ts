@@ -10,6 +10,8 @@ export type PageWidth = 'narrow' | 'standard' | 'wide'
 
 export type PdfFit = 'page' | 'width'
 
+export type PdfPageMode = 'vertical' | 'horizontal'
+
 export interface BookMeta {
   id: string
   title: string
@@ -60,6 +62,8 @@ export interface ReaderSettings {
   fontSize: number
   lineHeight: number
   pageWidth: PageWidth
+  /** PDF only: stacked continuous pages, or one page at a time. */
+  pdfPageMode: PdfPageMode
   pdfFit: PdfFit
   pdfZoom: number
 }

@@ -198,6 +198,34 @@ export function SettingsPanel({
 
           {isPdf ? (
             <>
+              <Section title="翻页方式" hint="仅对 PDF 生效">
+                <div className="segmented pdf-page-mode" role="group" aria-label="PDF 翻页方式">
+                  <button
+                    type="button"
+                    className={cn(settings.pdfPageMode === 'vertical' && 'is-active')}
+                    onClick={() => onChange({ pdfPageMode: 'vertical' })}
+                    aria-pressed={settings.pdfPageMode === 'vertical'}
+                  >
+                    竖向翻页
+                    <small>连续排列</small>
+                  </button>
+                  <button
+                    type="button"
+                    className={cn(settings.pdfPageMode === 'horizontal' && 'is-active')}
+                    onClick={() => onChange({ pdfPageMode: 'horizontal' })}
+                    aria-pressed={settings.pdfPageMode === 'horizontal'}
+                  >
+                    横向翻页
+                    <small>单页显示</small>
+                  </button>
+                </div>
+                <p className="settings-note">
+                  {settings.pdfPageMode === 'vertical'
+                    ? '页面从上到下连续排列。用滚轮或触摸上下滚动；向上滚到本页顶端后继续向上，会接着显示上一页的页底。← / → 切换整页。'
+                    : '一次显示一页。用滚轮、触摸上下滑动或 ← / → 切换页面；放大后先在当前页内滚动，到页底继续向下翻到下一页，到页顶继续向上会翻到上一页页底。'}
+                </p>
+              </Section>
+
               <Section title="页面适配" hint="PDF 是固定版式">
                 <div className="segmented">
                   <button
@@ -247,9 +275,6 @@ export function SettingsPanel({
                     increaseDisabled={settings.pdfZoom >= PDF_ZOOM_MAX}
                   />
                 </div>
-                <p className="settings-note">
-                  上下滑动或滚动鼠标滚轮可以翻页；放大后先在页内滚动，到达页面上下边缘后再翻页。按 ↑ / ↓ 会先上下滚动当前页；到达页底后再按 ↓ 翻到下一页，到达页顶后再按 ↑ 翻到上一页，并停在上一页底部。
-                </p>
               </Section>
             </>
           ) : (

@@ -326,7 +326,8 @@ async function main() {
   check(
     (await page.locator('.font-source button', { hasText: '预装字体' }).count()) === 1 &&
       (await page.locator('.font-source button', { hasText: '打包字体' }).count()) === 0 &&
-      (await page.locator('.font-source button', { hasText: '系统字体' }).getAttribute('aria-pressed')) === 'true',
+      (await page.locator('.font-source button', { hasText: '系统字体' }).getAttribute('aria-pressed')) === 'true' &&
+      (await page.locator('.pdf-page-mode').count()) === 0,
     'settings name the embedded fonts 预装字体 and default to system fonts',
   )
   await page.getByRole('button', { name: /预装字体/ }).click()
@@ -497,34 +498,84 @@ async function main() {
 
   // ---------- PDF ----------
   await openBookByFormat(page, 'pdf')
-  await page.waitForSelector('.pdf-canvas.is-ready', { timeout: 30000 })
+  await page.waitForSelector('.pdf-stack-page[data-page-number="1"] .pdf-canvas.is-ready', {
+    timeout: 30000,
+  })
+  await page.waitForFunction(() => document.querySelectorAll('.pdf-stack-page').length === 9)
   await page.waitForTimeout(500)
   const pdfStart = await dockLabel(page)
   console.log('PDF dock:', pdfStart)
   check(/第 1 \/ 9 页/.test(pdfStart), 'PDF opens on page 1 of 9')
+  const initialPdfMode = await page.evaluate(() => {
+    const viewport = document.querySelector('.pdf-viewport')
+    const settings = JSON.parse(localStorage.getItem('shiye-reader-settings-v1') || '{}')
+    const pages = Array.from(document.querySelectorAll('.pdf-stack-page'))
+    const stack = document.querySelector('.pdf-page-stack')
+    return {
+      mode: viewport?.dataset.pageMode,
+      setting: settings.pdfPageMode,
+      pageCount: pages.length,
+      direction: stack ? getComputedStyle(stack).flexDirection : '',
+      borders: pages.map((element) => ({
+        top: element.offsetTop,
+        bottom: element.offsetTop + element.offsetHeight,
+        height: element.offsetHeight,
+        left: element.offsetLeft,
+        width: element.offsetWidth,
+      })),
+    }
+  })
+  check(
+    initialPdfMode.mode === 'vertical' &&
+      initialPdfMode.setting === 'vertical' &&
+      initialPdfMode.pageCount === 9 &&
+      initialPdfMode.direction === 'column' &&
+      initialPdfMode.borders.every(
+        (rect, index) =>
+          index === 0 ||
+          (rect.top >= initialPdfMode.borders[index - 1].bottom &&
+            Math.abs(rect.left + rect.width / 2 - (initialPdfMode.borders[0].left + initialPdfMode.borders[0].width / 2)) < 2),
+      ),
+    'PDF defaults to a vertically stacked, ordered page layout with a PDF-only mode setting',
+    initialPdfMode,
+  )
   await shot(page, 'reader-pdf')
 
   // PDF.js paints a text layer over the canvas. Verify it stays aligned and
   // that real browser selection + Ctrl+C still copies the page's text.
-  check(
-    (await page.locator('.pdf-text-layer').count()) === 1,
-    'PDF exposes a text layer above the rendered canvas',
-  )
   await page.locator('.reader-dock .dock-arrow[aria-label="下一页"]').click()
-  await page.waitForFunction(
-    () => (document.querySelector('.dock-label')?.textContent || '').includes('第 2 / 9 页'),
-    undefined,
-    { timeout: 10000 },
+  await waitForDockPage(page, 2)
+  await page.waitForSelector('.pdf-stack-page[data-page-number="2"] .pdf-canvas.is-ready', {
+    timeout: 10000,
+  })
+  await page.waitForSelector('.pdf-stack-page[data-page-number="2"] .pdf-text-layer span', {
+    timeout: 10000,
+  })
+  await page.waitForTimeout(400)
+  const secondPagePosition = await page.evaluate(() => {
+    const viewport = document.querySelector('.pdf-viewport')
+    const page = document.querySelector('.pdf-stack-page[data-page-number="2"]')
+    return {
+      pageTop: page.getBoundingClientRect().top - viewport.getBoundingClientRect().top,
+      scrollTop: viewport.scrollTop,
+      dock: document.querySelector('.dock-label')?.textContent || '',
+    }
+  })
+  check(
+    secondPagePosition.scrollTop > 50 &&
+      secondPagePosition.pageTop > 10 &&
+      secondPagePosition.pageTop < 40,
+    'vertical PDF navigation scrolls the target page into view',
+    secondPagePosition,
   )
-  await page.waitForSelector('.pdf-text-layer span', { timeout: 10000 })
-  await page.waitForTimeout(350)
   const pdfTextGeometry = await page.evaluate(() => {
-    const canvas = document.querySelector('.pdf-canvas').getBoundingClientRect()
-    const layer = document.querySelector('.pdf-text-layer').getBoundingClientRect()
+    const page = document.querySelector('.pdf-stack-page[data-page-number="2"]')
+    const canvas = page.querySelector('.pdf-canvas').getBoundingClientRect()
+    const layer = page.querySelector('.pdf-text-layer').getBoundingClientRect()
     return {
       canvas: { x: canvas.x, y: canvas.y, width: canvas.width, height: canvas.height },
       layer: { x: layer.x, y: layer.y, width: layer.width, height: layer.height },
-      spans: document.querySelectorAll('.pdf-text-layer span').length,
+      spans: page.querySelectorAll('.pdf-text-layer span').length,
     }
   })
   check(
@@ -535,7 +586,10 @@ async function main() {
       Math.abs(pdfTextGeometry.canvas.height - pdfTextGeometry.layer.height) < 2,
     'PDF text layer is laid out over the matching canvas area',
   )
-  const pdfSelected = await page.locator('.pdf-text-layer').evaluate((layer) => {
+  const pageTwoTextLayer = page.locator(
+    '.pdf-stack-page[data-page-number="2"] .pdf-text-layer',
+  )
+  const pdfSelected = await pageTwoTextLayer.evaluate((layer) => {
     const range = document.createRange()
     range.selectNodeContents(layer)
     const selection = window.getSelection()
@@ -586,29 +640,57 @@ async function main() {
   await page.getByRole('button', { name: '阅读设置' }).click()
   await page.waitForSelector('.settings-panel')
   await page.waitForTimeout(320)
+  check(
+    (await page.locator('.pdf-page-mode button', { hasText: '竖向翻页' }).getAttribute('aria-pressed')) === 'true' &&
+      (await page.locator('.pdf-page-mode button', { hasText: '横向翻页' }).getAttribute('aria-pressed')) === 'false' &&
+      (await page.locator('.font-source').count()) === 0,
+    'PDF settings expose a page-mode choice separate from the text-only font controls',
+  )
   await page.getByRole('button', { name: '适应宽度' }).click()
+  await page.waitForSelector('.pdf-stack-page[data-page-number="5"] .pdf-canvas.is-ready', {
+    timeout: 10000,
+  })
   await page.locator('.settings-panel button[aria-label="增大"]').click()
-  await page.waitForTimeout(900)
+  await page.waitForTimeout(700)
   await shot(page, 'reader-pdf-settings')
-  check((await page.locator('.pdf-canvas.is-ready').count()) === 1, 'PDF fit width and zoom keep the page rendered')
+  check(
+    (await page.locator('.pdf-stack-page[data-page-number="5"] .pdf-canvas.is-ready').count()) === 1 &&
+      /第 5 \/ 9 页/.test(await dockLabel(page)),
+    'PDF fit width and zoom keep the current stacked page rendered',
+  )
   await closeSettings(page)
   await page.getByRole('button', { name: '阅读设置' }).click()
   await page.waitForSelector('.settings-panel')
   await page.getByRole('button', { name: '恢复默认设置' }).click()
+  await page.waitForFunction(() => {
+    const settings = JSON.parse(localStorage.getItem('shiye-reader-settings-v1') || '{}')
+    return settings.pdfPageMode === 'vertical' && settings.pdfFit === 'page' && settings.pdfZoom === 1
+  })
   await closeSettings(page)
+  await page.waitForSelector('.pdf-stack-page[data-page-number="5"] .pdf-canvas.is-ready', {
+    timeout: 10000,
+  })
+  await page.waitForTimeout(500)
 
-  const { width: pdfWidthBeforeToolbarZoom } = await page.locator('.pdf-canvas').boundingBox()
+  const pageFiveCanvas = page.locator('.pdf-stack-page[data-page-number="5"] .pdf-canvas')
+  const { width: pdfWidthBeforeToolbarZoom } = await pageFiveCanvas.boundingBox()
   await page.getByRole('button', { name: '放大 PDF' }).click()
   await page.waitForFunction(() => document.querySelector('.pdf-zoom-value')?.textContent?.trim() === '110%')
   await page.waitForFunction(
-    (width) => document.querySelector('.pdf-canvas')?.getBoundingClientRect().width > width * 1.05,
+    (width) =>
+      (document.querySelector('.pdf-stack-page[data-page-number="5"] .pdf-canvas')
+        ?.getBoundingClientRect().width || 0) > width * 1.05,
     pdfWidthBeforeToolbarZoom,
     { timeout: 10000 },
   )
+  await page.waitForSelector('.pdf-stack-page[data-page-number="5"] .pdf-canvas.is-ready', {
+    timeout: 10000,
+  })
   await page.waitForTimeout(350)
   const toolbarZoom = await page.evaluate(() => {
-    const canvas = document.querySelector('.pdf-canvas')
-    const layer = document.querySelector('.pdf-text-layer')
+    const page = document.querySelector('.pdf-stack-page[data-page-number="5"]')
+    const canvas = page.querySelector('.pdf-canvas')
+    const layer = page.querySelector('.pdf-text-layer')
     const canvasRect = canvas.getBoundingClientRect()
     const layerRect = layer.getBoundingClientRect()
     return {
@@ -619,47 +701,162 @@ async function main() {
         Math.abs(canvasRect.width - layerRect.width) < 2 &&
         Math.abs(canvasRect.height - layerRect.height) < 2,
       textLayerVisible: getComputedStyle(layer).visibility === 'visible',
+      dock: document.querySelector('.dock-label')?.textContent || '',
     }
   })
-  const { width: pdfWidthAfterToolbarZoom } = await page.locator('.pdf-canvas').boundingBox()
+  const { width: pdfWidthAfterToolbarZoom } = await pageFiveCanvas.boundingBox()
   check(
     toolbarZoom.label === '110%' &&
       Math.abs(pdfWidthAfterToolbarZoom / pdfWidthBeforeToolbarZoom - 1.1) < 0.02 &&
       toolbarZoom.layerAligned &&
-      toolbarZoom.textLayerVisible,
+      toolbarZoom.textLayerVisible &&
+      /第 5 \/ 9 页/.test(toolbarZoom.dock),
     'PDF zoom toolbar enlarges the page and its text layer proportionally',
   )
   await page.getByRole('button', { name: /当前缩放 110%/ }).click()
   await page.waitForFunction(
-    (width) => Math.abs((document.querySelector('.pdf-canvas')?.getBoundingClientRect().width || 0) - width) < 1.5,
+    (width) =>
+      Math.abs(
+        (document.querySelector('.pdf-stack-page[data-page-number="5"] .pdf-canvas')
+          ?.getBoundingClientRect().width || 0) - width,
+      ) < 1.5,
     pdfWidthBeforeToolbarZoom,
     { timeout: 10000 },
   )
+  await page.waitForSelector('.pdf-stack-page[data-page-number="5"] .pdf-canvas.is-ready', {
+    timeout: 10000,
+  })
   await page.waitForTimeout(350)
   check(
     (await page.locator('.pdf-zoom-value').innerText()).trim() === '100%',
     'PDF zoom percentage restores the page to 100%',
   )
 
-  // PDF-only vertical paging: mouse wheel and the up/down keys. The lock
-  // consumes one wheel gesture so trackpad momentum cannot skip pages.
+  // Vertical mode is a real continuous stack: the wheel scrolls native page
+  // positions, arrows scroll too, and crossing upward reveals the previous
+  // page's bottom without a top reset.
+  await page.locator('.dock-position').click()
+  await page.waitForSelector('#page-picker-input')
+  await page.locator('#page-picker-input').fill('5')
+  await page.locator('.modal-foot .btn-primary').click()
+  await page.waitForSelector('.modal-card', { state: 'detached' })
+  await waitForDockPage(page, 5)
+  await page.waitForSelector('.pdf-stack-page[data-page-number="5"] .pdf-canvas.is-ready', {
+    timeout: 10000,
+  })
+  await page.waitForTimeout(300)
   const pdfWheelBox = await page.locator('.pdf-viewport').boundingBox()
   await page.mouse.move(
     pdfWheelBox.x + pdfWheelBox.width / 2,
     pdfWheelBox.y + pdfWheelBox.height / 2,
   )
+  const verticalScrollStart = await pdfScrollMetrics(page)
+  await page.mouse.wheel(0, 300)
+  await page.waitForTimeout(400)
+  const verticalAfterDown = await pdfScrollMetrics(page)
+  check(
+    verticalAfterDown.top > verticalScrollStart.top + 100 &&
+      /第 5 \/ 9 页/.test(await dockLabel(page)),
+    'vertical PDF wheel scrolls through the stacked pages without a page swap',
+  )
+  await page.mouse.wheel(0, -300)
+  await page.waitForTimeout(400)
+  const verticalAfterRoundTrip = await pdfScrollMetrics(page)
+  check(
+    Math.abs(verticalAfterRoundTrip.top - verticalScrollStart.top) <= 4,
+    'vertical PDF wheel scrolls back to the same continuous position',
+  )
+  await page.mouse.wheel(0, -600)
+  await waitForDockPage(page, 4)
+  await page.waitForTimeout(300)
+  const previousPageLanding = await page.evaluate(() => {
+    const viewport = document.querySelector('.pdf-viewport')
+    const previous = document.querySelector('.pdf-stack-page[data-page-number="4"]')
+    const current = document.querySelector('.pdf-stack-page[data-page-number="5"]')
+    const viewportRect = viewport.getBoundingClientRect()
+    const previousRect = previous.getBoundingClientRect()
+    const currentRect = current.getBoundingClientRect()
+    return {
+      viewportHeight: viewport.clientHeight,
+      previousTop: previousRect.top - viewportRect.top,
+      previousBottom: previousRect.bottom - viewportRect.top,
+      currentTop: currentRect.top - viewportRect.top,
+      dock: document.querySelector('.dock-label')?.textContent || '',
+    }
+  })
+  check(
+    /第 4 \/ 9 页/.test(previousPageLanding.dock) &&
+      previousPageLanding.previousTop < 0 &&
+      previousPageLanding.previousBottom > 0 &&
+      previousPageLanding.previousBottom < previousPageLanding.viewportHeight &&
+      previousPageLanding.currentTop > previousPageLanding.previousBottom,
+    'vertical PDF wheel upward reaches the previous stacked page and reveals its bottom edge',
+    previousPageLanding,
+  )
+  await page.mouse.wheel(0, 600)
+  await waitForDockPage(page, 5)
+  await page.waitForTimeout(300)
+
+  const beforeVerticalArrow = await pdfScrollMetrics(page)
+  await page.keyboard.press('ArrowDown')
+  await page.waitForTimeout(250)
+  const afterVerticalArrowDown = await pdfScrollMetrics(page)
+  check(
+    afterVerticalArrowDown.top > beforeVerticalArrow.top + 20 &&
+      /第 5 \/ 9 页/.test(await dockLabel(page)),
+    'ArrowDown scrolls inside the vertically stacked PDF without forcing a page swap',
+  )
+  await page.keyboard.press('ArrowUp')
+  await page.waitForTimeout(250)
+  const afterVerticalArrowUp = await pdfScrollMetrics(page)
+  check(
+    afterVerticalArrowUp.top < afterVerticalArrowDown.top - 20 &&
+      /第 5 \/ 9 页/.test(await dockLabel(page)),
+    'ArrowUp scrolls the vertically stacked PDF back without forcing a page swap',
+  )
+  await page.waitForTimeout(300)
+
+  // The other PDF mode: one page at a time, with a vertical wheel/gesture
+  // turning pages. Text-only formats never render these controls.
+  await page.getByRole('button', { name: '阅读设置' }).click()
+  await page.waitForSelector('.settings-panel')
+  await page.locator('.pdf-page-mode button', { hasText: '横向翻页' }).click()
+  await page.waitForFunction(() => document.querySelector('.pdf-viewport')?.dataset.pageMode === 'horizontal')
+  await page.waitForSelector('.pdf-page-frame .pdf-canvas.is-ready', { timeout: 10000 })
+  await page.waitForTimeout(500)
+  const horizontalMode = await page.evaluate(() => {
+    const settings = JSON.parse(localStorage.getItem('shiye-reader-settings-v1') || '{}')
+    return {
+      setting: settings.pdfPageMode,
+      mode: document.querySelector('.pdf-viewport')?.dataset.pageMode,
+      stackPages: document.querySelectorAll('.pdf-stack-page').length,
+      frames: document.querySelectorAll('.pdf-page-frame').length,
+      dock: document.querySelector('.dock-label')?.textContent || '',
+    }
+  })
+  check(
+    horizontalMode.setting === 'horizontal' &&
+      horizontalMode.mode === 'horizontal' &&
+      horizontalMode.stackPages === 0 &&
+      horizontalMode.frames === 1 &&
+      /第 5 \/ 9 页/.test(horizontalMode.dock),
+    'PDF settings switch to horizontal single-page mode without changing the current page',
+    horizontalMode,
+  )
+  await closeSettings(page)
+
+  const horizontalWheelBox = await page.locator('.pdf-viewport').boundingBox()
+  await page.mouse.move(
+    horizontalWheelBox.x + horizontalWheelBox.width / 2,
+    horizontalWheelBox.y + horizontalWheelBox.height / 2,
+  )
   await page.mouse.wheel(0, 240)
-  await page.waitForTimeout(25)
-  for (let index = 0; index < 3; index += 1) {
-    await page.mouse.wheel(0, 120)
-    await page.waitForTimeout(40)
-  }
   await waitForDockPage(page, 6)
-  check(/第 6 \/ 9 页/.test(await dockLabel(page)), 'PDF vertical wheel turns one page forward')
+  check(/第 6 \/ 9 页/.test(await dockLabel(page)), 'horizontal PDF wheel turns one page forward')
   await page.waitForTimeout(520)
   await page.mouse.wheel(0, -240)
   await waitForDockPage(page, 5)
-  check(/第 5 \/ 9 页/.test(await dockLabel(page)), 'PDF vertical wheel turns one page back')
+  check(/第 5 \/ 9 页/.test(await dockLabel(page)), 'horizontal PDF wheel turns one page back')
   await page.waitForTimeout(520)
   await page.keyboard.press('ArrowDown')
   await waitForDockPage(page, 6)
@@ -668,7 +865,7 @@ async function main() {
   await waitForDockPage(page, 5)
   check(
     /第 5 \/ 9 页/.test(await dockLabel(page)),
-    'ArrowUp and ArrowDown turn a PDF page that already fits its viewport',
+    'ArrowUp and ArrowDown turn a horizontal PDF page that fits its viewport',
   )
   await page.waitForTimeout(400)
 
@@ -688,6 +885,50 @@ async function main() {
     { timeout: 10000 },
   )
   await page.waitForTimeout(450)
+  await page.locator('.pdf-viewport').evaluate((element) => {
+    element.scrollTop = 0
+  })
+
+  // Regression: wheeling upward at the top of a zoomed horizontal page must
+  // land on the previous page's bottom, not snap it to the top.
+  await page.mouse.move(
+    horizontalWheelBox.x + horizontalWheelBox.width / 2,
+    horizontalWheelBox.y + horizontalWheelBox.height / 2,
+  )
+  await page.mouse.wheel(0, -240)
+  await waitForDockPage(page, 4)
+  await page.waitForFunction(
+    () => {
+      const viewport = document.querySelector('.pdf-viewport')
+      return (
+        Boolean(viewport) &&
+        viewport.scrollHeight - viewport.clientHeight > 50 &&
+        viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 2
+      )
+    },
+    undefined,
+    { timeout: 10000 },
+  )
+  const horizontalWheelUp = await pdfScrollMetrics(page)
+  check(
+    /第 4 \/ 9 页/.test(await dockLabel(page)) &&
+      horizontalWheelUp.max > 50 &&
+      horizontalWheelUp.top >= horizontalWheelUp.max - 2,
+    'horizontal PDF wheel upward at the top lands on the previous page bottom',
+  )
+  await page.locator('.reader-dock .dock-arrow[aria-label="下一页"]').click()
+  await waitForDockPage(page, 5)
+  await page.waitForFunction(
+    () => document.querySelector('.pdf-page-frame .pdf-canvas')?.getAttribute('aria-label') === '第 5 页',
+    undefined,
+    { timeout: 10000 },
+  )
+  await page.waitForFunction(
+    () => getComputedStyle(document.querySelector('.pdf-text-layer')).visibility === 'visible',
+    undefined,
+    { timeout: 10000 },
+  )
+  await page.waitForTimeout(550)
   await page.locator('.pdf-viewport').evaluate((element) => {
     element.scrollTop = 0
   })
@@ -845,7 +1086,9 @@ async function main() {
   await page.waitForSelector('.pdf-canvas.is-ready', { timeout: 30000 })
   await page.waitForTimeout(500)
   const restored = await dockLabel(page)
+  const restoredPdfMode = await page.locator('.pdf-viewport').getAttribute('data-page-mode')
   check(/第 5 \/ 9 页/.test(restored), 'PDF page is restored after a reload')
+  check(restoredPdfMode === 'horizontal', 'PDF page mode survives a reload')
   check(page.url() === readerUrl, 'reader route survives a reload')
 
   await backToLibrary(page)
@@ -1013,11 +1256,23 @@ async function main() {
   await mobile.locator('.book-card').filter({ has: mobile.locator('.format-badge-pdf') }).first()
     .locator('.book-cover-button').click()
   await waitForNoOverlay(mobile, 'pdf')
-  await mobile.waitForSelector('.pdf-canvas.is-ready', { timeout: 30000 })
+  await mobile.waitForSelector('.pdf-stack-page[data-page-number="1"] .pdf-canvas.is-ready', {
+    timeout: 30000,
+  })
+  await mobile.waitForFunction(() => document.querySelectorAll('.pdf-stack-page').length === 9)
   await mobile.locator('.reader-dock .dock-arrow[aria-label="下一页"]').click()
-  await mobile.waitForSelector('.pdf-text-layer span', { timeout: 10000 })
+  await waitForDockPage(mobile, 2)
+  await mobile.waitForSelector('.pdf-stack-page[data-page-number="2"] .pdf-canvas.is-ready', {
+    timeout: 10000,
+  })
+  await mobile.waitForSelector('.pdf-stack-page[data-page-number="2"] .pdf-text-layer span', {
+    timeout: 10000,
+  })
   await mobile.waitForTimeout(400)
-  const mobilePdfSelection = await mobile.locator('.pdf-text-layer').evaluate((layer) => {
+  const mobilePageTwoLayer = mobile.locator(
+    '.pdf-stack-page[data-page-number="2"] .pdf-text-layer',
+  )
+  const mobilePdfSelection = await mobilePageTwoLayer.evaluate((layer) => {
     const range = document.createRange()
     range.selectNodeContents(layer)
     const selection = window.getSelection()
@@ -1039,14 +1294,97 @@ async function main() {
   const phoneViewportBox = await mobile.locator('.pdf-viewport').boundingBox()
   const phoneCenterX = phoneViewportBox.x + phoneViewportBox.width / 2
   const phoneCenterY = phoneViewportBox.y + phoneViewportBox.height / 2
+  const mobileVerticalStart = await mobile.locator('.pdf-viewport').evaluate((element) => ({
+    top: element.scrollTop,
+    mode: element.dataset.pageMode,
+  }))
+  check(
+    mobileVerticalStart.mode === 'vertical' && mobileVerticalStart.top > 50,
+    'mobile PDF defaults to the vertical page stack',
+    mobileVerticalStart,
+  )
+  await swipeTouch(mobile, mobileCdp, phoneCenterX, phoneCenterY + 100, phoneCenterX, phoneCenterY - 100)
+  await mobile.waitForTimeout(600)
+  const mobileVerticalDown = await mobile.locator('.pdf-viewport').evaluate((element) => ({
+    top: element.scrollTop,
+    dock: document.querySelector('.dock-label')?.textContent || '',
+  }))
+  check(
+    mobileVerticalDown.top > mobileVerticalStart.top + 30 &&
+      /第 [23] \/ 9 页/.test(mobileVerticalDown.dock),
+    'mobile PDF swipe scrolls through the vertically stacked pages',
+    mobileVerticalDown,
+  )
+  await swipeTouch(mobile, mobileCdp, phoneCenterX, phoneCenterY - 100, phoneCenterX, phoneCenterY + 100)
+  await mobile.waitForTimeout(600)
+  const mobileVerticalBack = await mobile.locator('.pdf-viewport').evaluate((element) => element.scrollTop)
+  check(
+    mobileVerticalBack < mobileVerticalDown.top - 30,
+    'mobile PDF swipe back scrolls upward through the continuous pages',
+  )
+
+  // Position exactly at page 2's top, then scroll upward to enter page 1's
+  // bottom naturally. This is the touch counterpart of the wheel regression.
+  const mobilePageTwoTop = await mobile.evaluate(() => {
+    const page = document.querySelector('.pdf-stack-page[data-page-number="2"]')
+    return Math.max(0, page.offsetTop - 22)
+  })
+  await mobile.locator('.pdf-viewport').evaluate((element, top) => {
+    element.scrollTo({ top, left: element.scrollLeft })
+  }, mobilePageTwoTop)
+  await mobile.waitForTimeout(400)
+  await swipeTouch(mobile, mobileCdp, phoneCenterX, phoneCenterY - 180, phoneCenterX, phoneCenterY + 200)
+  await mobile.waitForTimeout(700)
+  const mobilePreviousLanding = await mobile.evaluate(() => {
+    const viewport = document.querySelector('.pdf-viewport')
+    const previous = document.querySelector('.pdf-stack-page[data-page-number="1"]')
+    const viewportRect = viewport.getBoundingClientRect()
+    const previousRect = previous.getBoundingClientRect()
+    return {
+      scrollTop: viewport.scrollTop,
+      dock: document.querySelector('.dock-label')?.textContent || '',
+      previousBottom: previousRect.bottom - viewportRect.top,
+      viewportHeight: viewport.clientHeight,
+    }
+  })
+  check(
+    mobilePreviousLanding.scrollTop < mobilePageTwoTop - 100 &&
+      /第 1 \/ 9 页/.test(mobilePreviousLanding.dock) &&
+      mobilePreviousLanding.previousBottom > 0 &&
+      mobilePreviousLanding.previousBottom <= mobilePreviousLanding.viewportHeight + 2,
+    'mobile PDF swipe upward reaches the previous page and shows its bottom edge',
+    mobilePreviousLanding,
+  )
+
+  // Switch to horizontal mode for the remaining single-page swipe and zoom
+  // checks. The option is available for PDFs on phones as well.
+  await mobile.getByRole('button', { name: '阅读设置' }).click()
+  await mobile.waitForSelector('.settings-panel')
+  await mobile.locator('.pdf-page-mode button', { hasText: '横向翻页' }).click()
+  await mobile.waitForFunction(() => document.querySelector('.pdf-viewport')?.dataset.pageMode === 'horizontal')
+  await mobile.waitForSelector('.pdf-page-frame .pdf-canvas.is-ready', { timeout: 10000 })
+  await mobile.locator('.settings-panel button[aria-label="关闭设置"]').click()
+  await mobile.waitForSelector('.settings-panel', { state: 'detached' })
+  await mobile.locator('.dock-position').click()
+  await mobile.waitForSelector('#page-picker-input')
+  await mobile.locator('#page-picker-input').fill('2')
+  await mobile.locator('.modal-foot .btn-primary').click()
+  await mobile.waitForSelector('.modal-card', { state: 'detached' })
+  await waitForDockPage(mobile, 2)
+  await mobile.waitForFunction(
+    () => getComputedStyle(document.querySelector('.pdf-text-layer')).visibility === 'visible',
+    undefined,
+    { timeout: 10000 },
+  )
+  await mobile.waitForTimeout(450)
   await swipeTouch(mobile, mobileCdp, phoneCenterX, phoneCenterY + 100, phoneCenterX, phoneCenterY - 100)
   await waitForDockPage(mobile, 3)
   await mobile.waitForTimeout(500)
-  check(/第 3 \/ 9 页/.test(await dockLabel(mobile)), 'mobile PDF swipe up turns to the next page')
+  check(/第 3 \/ 9 页/.test(await dockLabel(mobile)), 'mobile horizontal PDF swipe up turns to the next page')
   await swipeTouch(mobile, mobileCdp, phoneCenterX, phoneCenterY - 100, phoneCenterX, phoneCenterY + 100)
   await waitForDockPage(mobile, 2)
   await mobile.waitForTimeout(500)
-  check(/第 2 \/ 9 页/.test(await dockLabel(mobile)), 'mobile PDF swipe down turns to the previous page')
+  check(/第 2 \/ 9 页/.test(await dockLabel(mobile)), 'mobile horizontal PDF swipe down turns to the previous page')
 
   const { width: mobilePdfStartWidth } = await mobile.locator('.pdf-canvas').boundingBox()
   for (const percent of [110, 120, 130, 140, 150, 160]) {
@@ -1171,5 +1509,7 @@ main()
       console.error('Browser errors:')
       for (const item of consoleErrors) console.error(item)
     }
-    process.exitCode = 1
+    // A launch/setup failure can happen before the normal browser.close().
+    // Exit explicitly so the failed test does not leave Chromium alive.
+    process.exit(1)
   })

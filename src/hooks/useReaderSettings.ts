@@ -4,6 +4,7 @@ import type {
   FontSource,
   PageWidth,
   PdfFit,
+  PdfPageMode,
   ReaderSettings,
   ReaderThemeName,
 } from '../types'
@@ -40,6 +41,8 @@ function sanitize(raw: Partial<ReaderSettings> | null | undefined): ReaderSettin
     value.pageWidth && value.pageWidth in PAGE_WIDTH_PX
       ? (value.pageWidth as PageWidth)
       : DEFAULT_SETTINGS.pageWidth
+  const pdfPageMode: PdfPageMode =
+    value.pdfPageMode === 'horizontal' ? 'horizontal' : DEFAULT_SETTINGS.pdfPageMode
   const pdfFit: PdfFit = value.pdfFit === 'width' ? 'width' : 'page'
   return {
     theme: theme in THEMES ? theme : 'paper',
@@ -48,6 +51,7 @@ function sanitize(raw: Partial<ReaderSettings> | null | undefined): ReaderSettin
     fontSize: clamp(Number(value.fontSize) || DEFAULT_SETTINGS.fontSize, 14, 30),
     lineHeight: clamp(Number(value.lineHeight) || DEFAULT_SETTINGS.lineHeight, 1.4, 2.5),
     pageWidth,
+    pdfPageMode,
     pdfFit,
     pdfZoom: clamp(
       Number(value.pdfZoom) || DEFAULT_SETTINGS.pdfZoom,

@@ -3,6 +3,7 @@ import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type TouchEvent as ReactTouchEvent,
@@ -32,6 +33,9 @@ const PDF_WHEEL_LOCK_MS = 450
 const PDF_KEY_SCROLL_RATIO = 0.12
 const PDF_KEY_SCROLL_MIN = 48
 const PDF_KEY_SCROLL_MAX = 120
+const PDF_STACK_GAP = 22
+const PDF_STACK_PADDING_TOP = 22
+const PDF_STACK_PADDING_BOTTOM = 28
 
 interface PdfTouchStart {
   x: number
@@ -39,6 +43,22 @@ interface PdfTouchStart {
   time: number
   atTop: boolean
   atBottom: boolean
+}
+
+interface PdfPageSize {
+  width: number
+  height: number
+}
+
+interface PdfStackLayout extends PdfPageSize {
+  page: number
+  top: number
+  scale: number
+}
+
+interface PdfRenderedRange {
+  first: number
+  last: number
 }
 
 function activeTocForPage(toc: TocItem[], page: number) {
@@ -56,6 +76,185 @@ function pdfErrorMessage(error: unknown) {
     return '这本 PDF 受密码保护，暂时无法打开。'
   }
   return '无法打开这本 PDF。它可能已损坏，或格式不受支持。'
+}
+
+function pdfRangeForViewport(
+  layouts: PdfStackLayout[],
+  scrollTop: number,
+  viewportHeight: number,
+): PdfRenderedRange {
+  if (!layouts.length) return { first: 1, last: 1 }
+  // Keep one viewport on either side ready, so crossing a page boundary does
+  // not show an empty placeholder while the next canvas is being rendered.
+  const margin = Math.max(viewportHeight, 320)
+  const from = scrollTop - margin
+  const to = scrollTop + viewportHeight + margin
+  let first = 0
+  let last = 0
+  for (const layout of layouts) {
+    if (layout.top + layout.height < from || layout.top > to) continue
+    if (!first) first = layout.page
+    last = layout.page
+  }
+  return first && last ? { first, last } : { first: 1, last: 1 }
+}
+
+function pdfPageAtViewportCenter(layouts: PdfStackLayout[], y: number) {
+  let active = layouts[0]?.page ?? 1
+  for (const layout of layouts) {
+    if (y < layout.top) break
+    active = layout.page
+  }
+  return active
+}
+
+function PdfStackPage({
+  doc,
+  layout,
+  shouldRender,
+}: {
+  doc: PDFDocumentProxy
+  layout: PdfStackLayout
+  shouldRender: boolean
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const textLayerRef = useRef<HTMLDivElement>(null)
+  const [ready, setReady] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    setReady(false)
+    setError(null)
+    if (!shouldRender) return
+
+    let cancelled = false
+    let currentTask: { cancel?: () => void } | null = null
+    let currentTextLayer: { cancel?: () => void } | null = null
+    let pageProxy: Awaited<ReturnType<PDFDocumentProxy['getPage']>> | null = null
+
+    const render = async () => {
+      pageProxy = await doc.getPage(layout.page)
+      if (cancelled) return
+      const viewport = pageProxy.getViewport({ scale: layout.scale })
+      const cssWidth = layout.width
+      const cssHeight = layout.height
+      let pixelRatio = Math.min(window.devicePixelRatio || 1, 2)
+      const maxPixels = 16_000_000
+      if (cssWidth * cssHeight * pixelRatio * pixelRatio > maxPixels) {
+        pixelRatio = Math.sqrt(maxPixels / Math.max(1, cssWidth * cssHeight))
+      }
+      const offscreen = document.createElement('canvas')
+      offscreen.width = Math.max(1, Math.floor(cssWidth * pixelRatio))
+      offscreen.height = Math.max(1, Math.floor(cssHeight * pixelRatio))
+      const context = offscreen.getContext('2d')
+      if (!context) return
+      const task = pageProxy.render({
+        canvasContext: context,
+        viewport: pageProxy.getViewport({ scale: layout.scale * pixelRatio }),
+      })
+      currentTask = task
+
+      const textHost = textLayerRef.current
+      let textLayerReady = false
+      let textTask: Promise<void> | null = null
+      if (textHost) {
+        textHost.replaceChildren()
+        textHost.style.visibility = 'hidden'
+        textHost.style.setProperty('--scale-factor', String(viewport.scale))
+        const textLayer = new pdfjsLib.TextLayer({
+          textContentSource: pageProxy.streamTextContent(),
+          container: textHost,
+          viewport,
+        })
+        currentTextLayer = textLayer
+        textTask = textLayer.render().then(
+          () => {
+            textLayerReady = true
+          },
+          (reason: unknown) => {
+            if (cancelled) throw reason
+            textHost.replaceChildren()
+          },
+        )
+      }
+
+      await Promise.all([task.promise, textTask ?? Promise.resolve()])
+      if (cancelled) return
+      currentTask = null
+      currentTextLayer = null
+
+      const canvas = canvasRef.current
+      if (!canvas) return
+      canvas.width = offscreen.width
+      canvas.height = offscreen.height
+      canvas.style.width = `${cssWidth}px`
+      canvas.style.height = `${cssHeight}px`
+      const visibleContext = canvas.getContext('2d')
+      if (!visibleContext) return
+      visibleContext.drawImage(offscreen, 0, 0)
+      offscreen.width = 0
+      offscreen.height = 0
+      if (textHost) textHost.style.visibility = textLayerReady ? 'visible' : 'hidden'
+      setReady(true)
+    }
+
+    void render().catch((reason: unknown) => {
+      const name = (reason as { name?: string } | undefined)?.name
+      if (
+        name !== 'RenderingCancelledException' &&
+        name !== 'AbortException' &&
+        !cancelled
+      ) {
+        setError('这一页渲染失败了，滚动到相邻页面再回来试试看。')
+      }
+    }).finally(() => {
+      if (cancelled) return
+      try {
+        pageProxy?.cleanup()
+      } catch {
+        // Ignore cleanup errors from finished renders.
+      }
+    })
+
+    return () => {
+      cancelled = true
+      try {
+        currentTask?.cancel?.()
+      } catch {
+        // The rendering task may have finished already.
+      }
+      try {
+        currentTextLayer?.cancel?.()
+      } catch {
+        // The text layer may have finished already.
+      }
+    }
+  }, [doc, layout.page, layout.scale, layout.width, layout.height, shouldRender])
+
+  return (
+    <div
+      className="pdf-stack-page"
+      data-page-number={layout.page}
+      style={{ width: layout.width, height: layout.height }}
+    >
+      <div className="pdf-canvas-shell" style={{ width: layout.width, height: layout.height }}>
+        <canvas
+          ref={canvasRef}
+          className={ready ? 'pdf-canvas is-ready' : 'pdf-canvas'}
+          style={{ width: layout.width, height: layout.height }}
+          aria-label={`第 ${layout.page} 页`}
+        />
+        <div ref={textLayerRef} className="pdf-text-layer" />
+        {shouldRender && !ready && !error && (
+          <div className="pdf-page-loader" role="status">
+            <LoadingSpinner size={22} />
+            <span>正在排版第 {layout.page} 页…</span>
+          </div>
+        )}
+        {error && <div className="pdf-page-error">{error}</div>}
+      </div>
+    </div>
+  )
 }
 
 export function PdfView({
@@ -81,6 +280,11 @@ export function PdfView({
   const pendingPageLandingRef = useRef<{ page: number; edge: 'bottom' } | null>(
     null,
   )
+  const verticalLayoutsRef = useRef<PdfStackLayout[]>([])
+  const verticalAnchorRef = useRef<{ page: number; fraction: number } | null>(null)
+  const verticalContextRef = useRef<PDFDocumentProxy | null>(null)
+  const verticalProgrammaticTargetRef = useRef<number | null>(null)
+  const verticalScrollFrameRef = useRef<number | null>(null)
   const onStateChangeRef = useRef(onStateChange)
   onStateChangeRef.current = onStateChange
 
@@ -91,6 +295,8 @@ export function PdfView({
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 })
   const [hasRenderedPage, setHasRenderedPage] = useState(false)
   const [pageError, setPageError] = useState<string | null>(null)
+  const [pageSizes, setPageSizes] = useState<PdfPageSize[]>([])
+  const [renderedRange, setRenderedRange] = useState<PdfRenderedRange>({ first: 1, last: 1 })
 
   // Load the document once, then restore the last page.
   useEffect(() => {
@@ -102,7 +308,13 @@ export function PdfView({
     setToc([])
     setHasRenderedPage(false)
     setPageError(null)
+    setPageSizes([])
+    setRenderedRange({ first: 1, last: 1 })
     pendingPageLandingRef.current = null
+    verticalLayoutsRef.current = []
+    verticalAnchorRef.current = null
+    verticalContextRef.current = null
+    verticalProgrammaticTargetRef.current = null
     tocRef.current = []
     pdfRef.current = null
     numPagesRef.current = 0
@@ -164,6 +376,73 @@ export function PdfView({
     }
   }, [blob, book.id])
 
+  // A vertical PDF needs every page's aspect ratio before it can lay out the
+  // stack. Read only page geometry (not canvas pixels) here; the visible pages
+  // are rendered lazily below.
+  useEffect(() => {
+    if (!pdf || settings.pdfPageMode !== 'vertical') {
+      setPageSizes([])
+      return
+    }
+    let cancelled = false
+    const loadPageSizes = async () => {
+      const sizes: PdfPageSize[] = []
+      for (let start = 1; start <= pdf.numPages; start += 8) {
+        const batch = await Promise.all(
+          Array.from({ length: Math.min(8, pdf.numPages - start + 1) }, (_, offset) =>
+            pdf.getPage(start + offset).then((page) => {
+              const box = page.getViewport({ scale: 1 })
+              return { width: box.width, height: box.height }
+            }),
+          ),
+        )
+        if (cancelled) return
+        sizes.push(...batch)
+      }
+      if (!cancelled) setPageSizes(sizes)
+    }
+    void loadPageSizes().catch(() => {
+      if (!cancelled) setPageSizes([])
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [pdf, settings.pdfPageMode])
+
+  const verticalLayouts = useMemo<PdfStackLayout[]>(() => {
+    if (
+      !pdf ||
+      pageSizes.length !== numPages ||
+      !viewportSize.width ||
+      !viewportSize.height
+    ) {
+      return []
+    }
+    const availableWidth = Math.max(90, viewportSize.width - PAGE_PADDING * 2)
+    const availableHeight = Math.max(90, viewportSize.height - PAGE_PADDING * 2)
+    let top = PDF_STACK_PADDING_TOP
+    return pageSizes.map((size, index) => {
+      const fitScale =
+        settings.pdfFit === 'width'
+          ? availableWidth / size.width
+          : Math.min(availableWidth / size.width, availableHeight / size.height)
+      const scale = Math.max(0.1, fitScale * settings.pdfZoom)
+      const width = Math.max(1, Math.round(size.width * scale))
+      const height = Math.max(1, Math.round(size.height * scale))
+      const layout: PdfStackLayout = { page: index + 1, top, scale, width, height }
+      top += height + PDF_STACK_GAP
+      return layout
+    })
+  }, [
+    numPages,
+    pageSizes,
+    pdf,
+    settings.pdfFit,
+    settings.pdfZoom,
+    viewportSize.height,
+    viewportSize.width,
+  ])
+
   useLayoutEffect(() => {
     const viewport = viewportRef.current
     if (!viewport) return
@@ -221,6 +500,127 @@ export function PdfView({
     })
   }, [currentPage, numPages, pdf, toc])
 
+  const scrollVerticalToPage = useCallback((page: number) => {
+    const viewport = viewportRef.current
+    const layouts = verticalLayoutsRef.current
+    const layout = layouts[page - 1]
+    if (!viewport || !layout) return
+    const requestedTop = Math.max(0, layout.top - PDF_STACK_PADDING_TOP)
+    const maxTop = Math.max(0, viewport.scrollHeight - viewport.clientHeight)
+    const top = Math.min(requestedTop, maxTop)
+    verticalProgrammaticTargetRef.current =
+      Math.abs(viewport.scrollTop - top) <= 2 ? null : top
+    viewport.scrollTo({ top, left: viewport.scrollLeft })
+    const anchorY = clamp(top + viewport.clientHeight / 2, layout.top, layout.top + layout.height)
+    verticalAnchorRef.current = {
+      page: layout.page,
+      fraction: (anchorY - layout.top) / layout.height,
+    }
+    setRenderedRange(pdfRangeForViewport(layouts, top, viewport.clientHeight))
+  }, [])
+
+  const syncVerticalViewport = useCallback(() => {
+    const viewport = viewportRef.current
+    const layouts = verticalLayoutsRef.current
+    if (!viewport || !layouts.length) return
+    const nextRange = pdfRangeForViewport(layouts, viewport.scrollTop, viewport.clientHeight)
+    setRenderedRange((current) =>
+      current.first === nextRange.first && current.last === nextRange.last
+        ? current
+        : nextRange,
+    )
+    const centerY = viewport.scrollTop + viewport.clientHeight / 2
+    const active = pdfPageAtViewportCenter(layouts, centerY)
+    const activeLayout = layouts[active - 1]
+    if (activeLayout) {
+      verticalAnchorRef.current = {
+        page: active,
+        fraction: clamp((centerY - activeLayout.top) / activeLayout.height, 0, 1),
+      }
+    }
+    const targetTop = verticalProgrammaticTargetRef.current
+    if (targetTop !== null) {
+      if (Math.abs(viewport.scrollTop - targetTop) <= 2) {
+        verticalProgrammaticTargetRef.current = null
+      }
+      return
+    }
+    // The page crossing the middle of the viewport is the page being read.
+    // Letting this follow native scrolling means passing a page boundary in
+    // either direction is an ordinary scroll, not a jarring page swap.
+    if (active !== currentPageRef.current) {
+      currentPageRef.current = active
+      setCurrentPage(active)
+    }
+  }, [])
+
+  const handleVerticalScroll = useCallback(() => {
+    if (settings.pdfPageMode !== 'vertical' || verticalScrollFrameRef.current !== null) return
+    verticalScrollFrameRef.current = window.requestAnimationFrame(() => {
+      verticalScrollFrameRef.current = null
+      syncVerticalViewport()
+    })
+  }, [settings.pdfPageMode, syncVerticalViewport])
+
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current
+    const previousLayouts = verticalLayoutsRef.current
+    if (settings.pdfPageMode !== 'vertical') {
+      verticalLayoutsRef.current = []
+      verticalAnchorRef.current = null
+      return
+    }
+    if (viewport && pdf && verticalContextRef.current === pdf) {
+      const anchor = verticalAnchorRef.current
+      const previous = anchor ? previousLayouts[anchor.page - 1] : undefined
+      const next = anchor ? verticalLayouts[anchor.page - 1] : undefined
+      if (anchor && previous && next && previousLayouts.length === verticalLayouts.length) {
+        // Keep the same relative spot in the current page when zoom, fit
+        // mode or the window size changes page geometry.
+        const oldCenter = previous.top + anchor.fraction * previous.height
+        const newCenter = next.top + anchor.fraction * next.height
+        const oldTop = viewport.scrollTop
+        const desiredTop = clamp(
+          oldTop + newCenter - oldCenter,
+          0,
+          Math.max(0, viewport.scrollHeight - viewport.clientHeight),
+        )
+        if (Math.abs(desiredTop - oldTop) > 0.5) {
+          verticalProgrammaticTargetRef.current =
+            Math.abs(viewport.scrollTop - desiredTop) <= 2 ? null : desiredTop
+          viewport.scrollTo({ top: desiredTop, left: viewport.scrollLeft })
+        }
+      }
+    }
+    verticalLayoutsRef.current = verticalLayouts
+    if (!viewport || !verticalLayouts.length) return
+    const nextRange = pdfRangeForViewport(
+      verticalLayouts,
+      viewport.scrollTop,
+      viewport.clientHeight,
+    )
+    setRenderedRange((current) =>
+      current.first === nextRange.first && current.last === nextRange.last
+        ? current
+        : nextRange,
+    )
+  }, [settings.pdfPageMode, verticalLayouts])
+
+  // Entering vertical mode (or opening a new document in it) starts at the
+  // current page. Later zoom / resize layout changes keep the same scroll
+  // position instead of snapping back to the top.
+  useLayoutEffect(() => {
+    if (settings.pdfPageMode !== 'vertical') {
+      verticalContextRef.current = null
+      verticalProgrammaticTargetRef.current = null
+      return
+    }
+    if (!pdf || verticalLayouts.length !== pdf.numPages) return
+    if (verticalContextRef.current === pdf) return
+    verticalContextRef.current = pdf
+    scrollVerticalToPage(currentPageRef.current)
+  }, [pdf, scrollVerticalToPage, settings.pdfPageMode, verticalLayouts])
+
   const goToPage = useCallback(
     (requestedPage: number) => {
       const total = numPagesRef.current
@@ -229,20 +629,37 @@ export function PdfView({
       // A pending edge landing belongs to the vertical arrow turn that set
       // it; any other page navigation starts from a normal position.
       pendingPageLandingRef.current = null
-      if (target === currentPageRef.current) return
+      if (target === currentPageRef.current) {
+        // Picking the current page again is still a request to jump to its
+        // top in the continuous layout.
+        if (settings.pdfPageMode === 'vertical') scrollVerticalToPage(target)
+        return
+      }
       currentPageRef.current = target
       setCurrentPage(target)
+      if (settings.pdfPageMode === 'vertical') scrollVerticalToPage(target)
     },
-    [],
+    [scrollVerticalToPage, settings.pdfPageMode],
   )
 
-  // Up/Down scroll through a page that is taller than the viewport. Once the
-  // page is at the matching scroll edge, another press turns it. A page that
-  // already fits is at both edges, so the first press turns it immediately.
+  // Up/Down scroll through the current page. In the stacked vertical layout
+  // that is ordinary scrolling through the continuous list; in horizontal
+  // mode reaching an edge turns the page.
   const scrollVertically = useCallback(
     (direction: -1 | 1) => {
       const viewport = viewportRef.current
       if (!viewport) return
+      const step = Math.round(
+        clamp(
+          viewport.clientHeight * PDF_KEY_SCROLL_RATIO,
+          PDF_KEY_SCROLL_MIN,
+          PDF_KEY_SCROLL_MAX,
+        ),
+      )
+      if (settings.pdfPageMode === 'vertical') {
+        viewport.scrollBy({ top: direction * step, behavior: 'auto' })
+        return
+      }
       const canScrollY = viewport.scrollHeight - viewport.clientHeight > 2
       const atTop = viewport.scrollTop <= 2
       const atBottom =
@@ -262,16 +679,9 @@ export function PdfView({
         }
         return
       }
-      const step = Math.round(
-        clamp(
-          viewport.clientHeight * PDF_KEY_SCROLL_RATIO,
-          PDF_KEY_SCROLL_MIN,
-          PDF_KEY_SCROLL_MAX,
-        ),
-      )
       viewport.scrollBy({ top: direction * step, behavior: 'auto' })
     },
-    [goToPage],
+    [goToPage, settings.pdfPageMode],
   )
 
   useEffect(() => {
@@ -279,14 +689,25 @@ export function PdfView({
   }, [currentPage])
 
   useEffect(() => {
+    if (settings.pdfPageMode !== 'horizontal') return
     viewportRef.current?.scrollTo({ top: 0, left: 0 })
     zoomAnchorRef.current = null
-  }, [currentPage])
+  }, [currentPage, settings.pdfPageMode])
 
-  // PDFs turn one page at a time with a vertical wheel gesture. Unlike text
-  // books, a PDF can be zoomed into a taller-than-screen page: keep normal
-  // scrolling until the wheel reaches the top or bottom edge, then turn.
   useEffect(() => {
+    return () => {
+      if (verticalScrollFrameRef.current !== null) {
+        window.cancelAnimationFrame(verticalScrollFrameRef.current)
+        verticalScrollFrameRef.current = null
+      }
+    }
+  }, [])
+
+  // Horizontal mode turns one page at a time with a vertical wheel gesture.
+  // A zoomed page scrolls normally until it reaches an edge. Turning back from
+  // the top must reveal the previous page's bottom, not its top.
+  useEffect(() => {
+    if (settings.pdfPageMode !== 'horizontal') return
     const viewport = viewportRef.current
     if (!viewport) return
     const onWheel = (event: WheelEvent) => {
@@ -321,11 +742,18 @@ export function PdfView({
 
       wheelLockRef.current = now
       event.preventDefault()
-      goToPage(currentPageRef.current + direction)
+      const nextPage = currentPageRef.current + direction
+      if (nextPage < 1 || nextPage > numPagesRef.current) return
+      goToPage(nextPage)
+      if (direction < 0) {
+        // goToPage starts other navigations from the top. Set the edge landing
+        // afterwards so this wheel turn reveals the previous page's bottom.
+        pendingPageLandingRef.current = { page: nextPage, edge: 'bottom' }
+      }
     }
     viewport.addEventListener('wheel', onWheel, { passive: false })
     return () => viewport.removeEventListener('wheel', onWheel)
-  }, [goToPage])
+  }, [goToPage, settings.pdfPageMode])
 
   // Render the current page to an offscreen canvas, then swap it in. That keeps
   // the previous page visible while zooming or flipping, avoiding white flashes.
@@ -333,6 +761,7 @@ export function PdfView({
   // transparent text sits over the canvas and remains selectable and copyable.
   useEffect(() => {
     const doc = pdf
+    if (settings.pdfPageMode !== 'horizontal') return
     if (!doc || !currentPage) return
     if (!viewportSize.width || !viewportSize.height) return
     const textHost = textLayerRef.current
@@ -503,6 +932,7 @@ export function PdfView({
     currentPage,
     pdf,
     settings.pdfFit,
+    settings.pdfPageMode,
     settings.pdfZoom,
     viewportSize.height,
     viewportSize.width,
@@ -566,6 +996,7 @@ export function PdfView({
   )
 
   const zoomPercent = Math.round(settings.pdfZoom * 100)
+  const isVerticalPdf = settings.pdfPageMode === 'vertical'
   const changeZoom = (nextZoom: number) => {
     if (!onChangeSettings) return
     onChangeSettings({
@@ -579,10 +1010,14 @@ export function PdfView({
   const zoomStep = (direction: -1 | 1) =>
     changeZoom(settings.pdfZoom + direction * PDF_ZOOM_STEP)
 
-  // A vertical swipe turns the PDF page. When a zoomed page is scrollable in
-  // that direction, let native scrolling move through the page instead; a
-  // gesture that begins at the corresponding scroll edge turns the page.
+  // In horizontal mode a vertical swipe turns the page. A zoomed page scrolls
+  // natively first; a gesture beginning at the matching edge turns it instead.
+  // Vertical mode leaves all touch movement to native continuous scrolling.
   const handleTouchStart = (event: ReactTouchEvent<HTMLDivElement>) => {
+    if (settings.pdfPageMode !== 'horizontal') {
+      touchStartRef.current = null
+      return
+    }
     if (event.touches.length !== 1) {
       touchStartRef.current = null
       return
@@ -600,6 +1035,7 @@ export function PdfView({
   }
 
   const handleTouchEnd = (event: ReactTouchEvent<HTMLDivElement>) => {
+    if (settings.pdfPageMode !== 'horizontal') return
     const start = touchStartRef.current
     touchStartRef.current = null
     if (!start || window.getSelection()?.toString().trim()) return
@@ -655,31 +1091,64 @@ export function PdfView({
       </div>
       <div
         ref={viewportRef}
-        className="pdf-viewport"
+        className={isVerticalPdf ? 'pdf-viewport is-vertical' : 'pdf-viewport'}
+        data-page-mode={settings.pdfPageMode}
         aria-label={`《${book.title}》PDF 页面`}
+        onScroll={isVerticalPdf ? handleVerticalScroll : undefined}
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
         onTouchCancel={() => {
           touchStartRef.current = null
         }}
       >
-        <div className="pdf-page-frame">
-          <div className="pdf-canvas-shell">
-            <canvas
-              ref={canvasRef}
-              className={hasRenderedPage ? 'pdf-canvas is-ready' : 'pdf-canvas'}
-              aria-label={`第 ${currentPage} 页`}
-            />
-            <div ref={textLayerRef} className="pdf-text-layer" />
-            {!hasRenderedPage && !pageError && (
-              <div className="pdf-page-loader" role="status">
-                <LoadingSpinner size={22} />
-                <span>正在排版页面…</span>
-              </div>
-            )}
-            {pageError && <div className="pdf-page-error">{pageError}</div>}
+        {isVerticalPdf ? (
+          pdf && verticalLayouts.length ? (
+            <div
+              className="pdf-page-stack"
+              role="group"
+              aria-label="PDF 连续页面"
+              style={{
+                gap: PDF_STACK_GAP,
+                paddingTop: PDF_STACK_PADDING_TOP,
+                paddingBottom: PDF_STACK_PADDING_BOTTOM,
+              }}
+            >
+              {verticalLayouts.map((layout) => (
+                <PdfStackPage
+                  key={layout.page}
+                  doc={pdf}
+                  layout={layout}
+                  shouldRender={
+                    layout.page >= renderedRange.first && layout.page <= renderedRange.last
+                  }
+                />
+              ))}
+            </div>
+          ) : (
+            <div className="pdf-stack-loading" role="status">
+              <LoadingSpinner size={22} />
+              <span>正在排列页面…</span>
+            </div>
+          )
+        ) : (
+          <div className="pdf-page-frame" data-page-number={currentPage}>
+            <div className="pdf-canvas-shell">
+              <canvas
+                ref={canvasRef}
+                className={hasRenderedPage ? 'pdf-canvas is-ready' : 'pdf-canvas'}
+                aria-label={`第 ${currentPage} 页`}
+              />
+              <div ref={textLayerRef} className="pdf-text-layer" />
+              {!hasRenderedPage && !pageError && (
+                <div className="pdf-page-loader" role="status">
+                  <LoadingSpinner size={22} />
+                  <span>正在排版页面…</span>
+                </div>
+              )}
+              {pageError && <div className="pdf-page-error">{pageError}</div>}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   )

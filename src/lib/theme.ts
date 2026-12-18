@@ -84,6 +84,7 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   fontSize: 19,
   lineHeight: 1.9,
   pageWidth: 'standard',
+  pdfPageMode: 'vertical',
   pdfFit: 'page',
   pdfZoom: 1,
 }
